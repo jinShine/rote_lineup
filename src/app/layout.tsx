@@ -4,7 +4,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 
 export const metadata: Metadata = {
   title: "로테",
-  description: "풋살·축구 라인업을 쉽게",
+  description: "오늘 라인업, 단톡방 링크 하나로.",
 };
 
 export const viewport: Viewport = {

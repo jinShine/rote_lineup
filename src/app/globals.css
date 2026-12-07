@@ -31,12 +31,13 @@ body {
   @apply bg-bg text-text font-sans antialiased;
 }
 
-button {
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-}
-button:disabled {
-  opacity: 0.4;
-  cursor: default;
+/* 레이어 밖 규칙은 유틸리티를 덮어쓰므로 base 레이어에 둔다 */
+@layer base {
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
 }
