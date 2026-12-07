@@ -19,6 +19,7 @@ describe("PasteResolver", () => {
     expect(submit).toBeDisabled();
 
     await user.click(screen.getByRole("button", { name: "김민수B" }));
+    expect(screen.queryByText(/\(92\)/)).toBeNull();
     const ready = screen.getByRole("button", { name: "3명 팀원으로 저장" });
     expect(ready).toBeEnabled();
   });

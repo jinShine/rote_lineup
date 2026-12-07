@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import {
-  baseName,
   conflictKeys,
   isResolved,
   parsePaste,
@@ -43,9 +42,10 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
     return all;
   }, [takenNames, serverTaken]);
 
-  const list = items ?? [];
+  // 충돌 검사·제출은 앞뒤 공백을 뗀 이름으로 한다(서버 trim과 일치)
+  const list = (items ?? []).map((i) => (i.choice?.kind === "new" ? { ...i, name: i.name.trim() } : i));
   const conflicts = conflictKeys(list, taken);
-  const hasEmptyName = list.some((i) => i.choice?.kind === "new" && i.name.trim() === "");
+  const hasEmptyName = list.some((i) => i.choice?.kind === "new" && i.name === "");
   const unresolved = !isResolved(list, taken) || hasEmptyName;
 
   const preview = () => {
@@ -164,17 +164,18 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
 
               // 새 이름(이름 수정 가능). 겹치면 오류 카드
               const bad = conflicts.has(item.key);
-              const empty = item.name.trim() === "";
+              const empty = item.name === "";
               const t = takenFor(item);
               const first = suggestName(item.name || item.raw, t);
-              const year = `${baseName(item.name || item.raw)}(92)`;
               return (
                 <li key={item.key} className={`mt-2 rounded-[14px] border bg-card px-3 py-2.5 ${bad || empty ? "border-danger/55" : "border-line"}`}>
                   <div className="flex items-center gap-2 text-sm font-bold">
                     <Avatar size="sm" />
                     <input
+                      id={`name-${item.key}`}
                       aria-label={`${item.raw} 이름`}
-                      value={item.name}
+                      maxLength={30}
+                      value={items?.find((o) => o.key === item.key)?.name ?? item.name}
                       onChange={(e) => patch(item.key, { name: nfc(e.target.value) })}
                       className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-bg2 px-2 text-[13px] text-text outline-none focus:border-lime/60"
                     />
@@ -199,7 +200,15 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
                         <ActionButton primary onClick={() => patch(item.key, { name: first })}>
                           {first}
                         </ActionButton>
-                        {!t.has(year) && <ActionButton onClick={() => patch(item.key, { name: year })}>{year}</ActionButton>}
+                        <ActionButton
+                          onClick={() => {
+                            const el = document.getElementById(`name-${item.key}`) as HTMLInputElement | null;
+                            el?.focus();
+                            el?.select();
+                          }}
+                        >
+                          직접 입력
+                        </ActionButton>
                       </div>
                     </>
                   )}

@@ -53,7 +53,8 @@ async function RosterAdd({ params, searchParams }: { params: Params; searchParam
     <>
       <Header
         title="팀원 등록"
-        backHref={isOnboarding ? "/teams/new" : `/t/${teamId}`}
+        // 온보딩에서는 뒤로 가기를 숨긴다(두 번째 모임 생성 방지). 나중에로 빠져나간다
+        backHref={isOnboarding ? undefined : `/t/${teamId}`}
         right={
           isOnboarding ? (
             <Link href={`/t/${teamId}`} className="flex min-h-11 items-center px-1 text-[13px] font-bold">

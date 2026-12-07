@@ -5,9 +5,15 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export type AddPlayersResult = { ok: true } | { ok: false; duplicate: string[]; error?: string };
 
 const NAME_MAX = 30;
+const NAMES_MAX = 200;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // 새 팀원을 한 번에 insert한다. 고유 제약(23505)에 걸리면 겹친 이름을 돌려준다
 export async function addPlayers(teamId: string, names: string[]): Promise<AddPlayersResult> {
+  if (!UUID_RE.test(teamId)) return { ok: false, duplicate: [], error: "모임을 찾을 수 없어요." };
+  if (names.length > NAMES_MAX) {
+    return { ok: false, duplicate: [], error: `한 번에 ${NAMES_MAX}명까지 등록할 수 있어요.` };
+  }
   const cleaned = names.map((n) => n.normalize("NFC").trim()).filter((n) => n.length > 0);
   if (cleaned.length === 0) return { ok: false, duplicate: [], error: "등록할 이름이 없어요." };
   if (cleaned.some((n) => n.length > NAME_MAX)) {

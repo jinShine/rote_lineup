@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { PasteResolver } from "@/components/roster/PasteResolver";
 import { useToast } from "@/components/ui/Toast";
@@ -9,6 +10,7 @@ import { addPlayers } from "./actions";
 export function RosterAddForm({ teamId, roster, takenNames }: { teamId: string; roster: RosterEntry[]; takenNames: string[] }) {
   const router = useRouter();
   const toast = useToast();
+  const taken = useMemo(() => new Set(takenNames), [takenNames]);
 
   const onSubmit = async (items: PasteItem[]) => {
     const names = items.filter((i) => i.choice?.kind === "new").map((i) => i.name);
@@ -24,7 +26,7 @@ export function RosterAddForm({ teamId, roster, takenNames }: { teamId: string; 
   return (
     <PasteResolver
       roster={roster}
-      takenNames={new Set(takenNames)}
+      takenNames={taken}
       matchRoster={false}
       submitLabel={(n) => `${n}명 팀원으로 저장`}
       onSubmit={onSubmit}
