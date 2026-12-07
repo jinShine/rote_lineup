@@ -20,7 +20,7 @@ export function CreateTeamForm() {
         <h2 className="mb-1 mt-2 text-2xl font-bold leading-tight tracking-[-0.6px]">어떤 모임인가요?</h2>
         <p className="text-[13px] text-sub">만든 사람이 운영자가 돼요. 나중에 바꿀 수 있어요.</p>
 
-        <Field label="모임 이름" name="name" defaultValue={state?.name} placeholder="FC 수요일" maxLength={60} autoComplete="off" />
+        <Field label="모임 이름" name="name" defaultValue={state?.name} placeholder="FC 수요일" maxLength={30} autoComplete="off" />
 
         <div className="mb-2 mt-[18px] text-xs font-bold text-sub">주로 하는 종목</div>
         <input type="hidden" name="sport" value={sport} />

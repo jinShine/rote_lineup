@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
 
-// owner는 landing.spec의 "모임 없는 사용자" 시나리오에 쓰이므로 모임을 만들지 않고 member 계정을 쓴다
+// member 계정으로 모임을 만든다. 테스트는 사용자의 모임 수를 가정하지 않는다
 
 test("모임을 만들면 팀원 등록으로 이동하고 모임 홈이 보인다", async ({ page }) => {
   await loginAs(page, "member");

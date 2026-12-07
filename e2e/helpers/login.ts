@@ -8,6 +8,7 @@ loadEnvConfig(process.cwd());
 const USERS = {
   owner: "owner@rote.test",
   member: "member@rote.test",
+  fresh: "fresh@rote.test",
 } as const;
 
 // 로컬 seed 사용자로 로그인한 뒤 @supabase/ssr 쿠키를 브라우저 컨텍스트에 넣는다

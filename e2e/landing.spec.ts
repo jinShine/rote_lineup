@@ -8,7 +8,7 @@ test("랜딩에 헤드라인과 카카오 버튼이 보인다", async ({ page })
 });
 
 test("모임이 없는 로그인 사용자는 /teams/new로 간다", async ({ page }) => {
-  await loginAs(page, "owner");
+  await loginAs(page, "fresh");
   await page.goto("/auth/after-login");
   await expect(page).toHaveURL(/\/teams\/new$/);
 });
