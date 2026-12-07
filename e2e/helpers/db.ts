@@ -51,3 +51,17 @@ export async function readPlayer(teamId: string, name: string) {
   const { data: priv } = await db.from("player_private").select("memo, phone").eq("player_id", p.id).maybeSingle();
   return { ...p, memo: priv?.memo ?? null, phone: priv?.phone ?? null };
 }
+
+// 테스트 전용: 모임 폴더의 사진 파일 이름들
+export async function listPhotoFiles(teamId: string): Promise<string[]> {
+  const { data, error } = await admin().storage.from("player-photos").list(teamId);
+  if (error) throw error;
+  return (data ?? []).map((f) => f.name);
+}
+
+// 테스트 전용: player_private 행이 있는지
+export async function hasPrivateRow(playerId: string): Promise<boolean> {
+  const { data, error } = await admin().from("player_private").select("player_id").eq("player_id", playerId).maybeSingle();
+  if (error) throw error;
+  return data !== null;
+}

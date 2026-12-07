@@ -1,6 +1,7 @@
 "use server";
 
 import { createServerSupabase } from "@/lib/supabase/server";
+import { POSITIONS } from "./positions";
 
 export type AddPlayersResult = { ok: true } | { ok: false; duplicate: string[]; error?: string };
 
@@ -63,7 +64,8 @@ export async function addPlayers(teamId: string, names: string[]): Promise<AddPl
 
 export type UpdatePlayerResult = { ok: true } | { ok: false; reason: "duplicate" | "invalid" };
 
-const POS_MAX = 10;
+export type OwnerActionResult = { ok: true } | { ok: false; reason: "forbidden" | "failed" };
+
 const MEMO_MAX = 500;
 const PHONE_MAX = 30;
 
@@ -75,7 +77,7 @@ async function requireRole(playerId: string) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return null;
-  const { data: player } = await supabase.from("players").select("id, team_id, photo_path").eq("id", playerId).maybeSingle();
+  const { data: player } = await supabase.from("players").select("id, team_id, photo_path, teams(default_sport)").eq("id", playerId).maybeSingle();
   if (!player) return null;
   const { data: me } = await supabase
     .from("team_members")
@@ -89,8 +91,7 @@ async function requireRole(playerId: string) {
 
 async function requireOwner(playerId: string) {
   const ctx = await requireRole(playerId);
-  if (!ctx || !ctx.isOwner) throw new Error("owner_only");
-  return ctx;
+  return ctx && ctx.isOwner ? ctx : null;
 }
 
 // 이름·포지션 수정은 모든 멤버가 할 수 있다
@@ -101,6 +102,8 @@ export async function updatePlayer(
   const ctx = await requireRole(playerId);
   if (!ctx) throw new Error("forbidden");
 
+  const sport = [ctx.player.teams].flat()[0]?.default_sport === "soccer" ? "soccer" : "futsal";
+  const allowed = POSITIONS[sport];
   const update: { display_name?: string; main_pos?: string | null; sub_pos?: string | null } = {};
   if (patch.displayName !== undefined) {
     const name = patch.displayName.normalize("NFC").trim();
@@ -109,7 +112,8 @@ export async function updatePlayer(
   }
   for (const [key, value] of [["main_pos", patch.mainPos], ["sub_pos", patch.subPos]] as const) {
     if (value === undefined) continue;
-    if (value !== null && (value.length === 0 || value.length > POS_MAX)) return { ok: false, reason: "invalid" };
+    // 모임 종목의 포지션 목록에 있는 값만 받는다
+    if (value !== null && !(allowed as readonly string[]).includes(value)) return { ok: false, reason: "invalid" };
     update[key] = value;
   }
   if (Object.keys(update).length === 0) return { ok: true };
@@ -124,37 +128,51 @@ export async function updatePlayer(
 export async function updatePrivate(
   playerId: string,
   patch: { memo?: string | null; phone?: string | null },
-): Promise<void> {
-  const { supabase } = await requireOwner(playerId);
-  const clean = (v: string | null | undefined, max: number) => {
+): Promise<OwnerActionResult> {
+  const ctx = await requireOwner(playerId);
+  if (!ctx) return { ok: false, reason: "forbidden" };
+  const { supabase } = ctx;
+  const tooLong = (v: string | null | undefined, max: number) => (v?.trim().length ?? 0) > max;
+  if (tooLong(patch.memo, MEMO_MAX) || tooLong(patch.phone, PHONE_MAX)) return { ok: false, reason: "failed" };
+  const clean = (v: string | null | undefined) => {
     const t = v?.trim() ?? "";
-    if (t.length > max) throw new Error("too_long");
     return t.length === 0 ? null : t;
   };
   const row: { player_id: string; memo?: string | null; phone?: string | null } = { player_id: playerId };
-  if (patch.memo !== undefined) row.memo = clean(patch.memo, MEMO_MAX);
-  if (patch.phone !== undefined) row.phone = clean(patch.phone, PHONE_MAX);
+  if (patch.memo !== undefined) row.memo = clean(patch.memo);
+  if (patch.phone !== undefined) row.phone = clean(patch.phone);
   const { error } = await supabase.from("player_private").upsert(row, { onConflict: "player_id" });
-  if (error) throw new Error("update_failed");
+  if (error) return error.code === "42501" ? { ok: false, reason: "forbidden" } : { ok: false, reason: "failed" };
+  return { ok: true };
 }
 
 // 보관 처리: 목록과 새 경기에서 빠지지만 지난 기록은 남는다
-export async function archivePlayer(playerId: string): Promise<void> {
-  const { supabase } = await requireOwner(playerId);
-  const { error } = await supabase.from("players").update({ archived_at: new Date().toISOString() }).eq("id", playerId);
-  if (error) throw new Error("archive_failed");
+export async function archivePlayer(playerId: string): Promise<OwnerActionResult> {
+  const ctx = await requireOwner(playerId);
+  if (!ctx) return { ok: false, reason: "forbidden" };
+  const { error } = await ctx.supabase
+    .from("players")
+    .update({ archived_at: new Date().toISOString() })
+    .eq("id", playerId);
+  if (error) return error.message.includes("owner_only") ? { ok: false, reason: "forbidden" } : { ok: false, reason: "failed" };
+  return { ok: true };
 }
 
 // 사진·연락처 삭제 요청 처리. 표시 이름은 과거 기록 보존을 위해 남긴다
-export async function clearPersonalData(playerId: string): Promise<void> {
-  const { supabase, player } = await requireOwner(playerId);
+// 순서: 저장소 파일 삭제가 먼저 성공해야 DB를 지운다(없는 파일 삭제는 오류가 아니므로 재시도해도 안전하다)
+export async function clearPersonalData(playerId: string): Promise<OwnerActionResult> {
+  const ctx = await requireOwner(playerId);
+  if (!ctx) return { ok: false, reason: "forbidden" };
+  const { supabase, player } = ctx;
   if (player.photo_path) {
-    await supabase.storage.from("player-photos").remove([player.photo_path]);
+    const { error: removeError } = await supabase.storage.from("player-photos").remove([player.photo_path]);
+    if (removeError) return { ok: false, reason: "failed" };
   }
   const { error: photoError } = await supabase.from("players").update({ photo_path: null }).eq("id", playerId);
-  if (photoError) throw new Error("clear_failed");
+  if (photoError) return { ok: false, reason: "failed" };
   const { error } = await supabase.from("player_private").delete().eq("player_id", playerId);
-  if (error) throw new Error("clear_failed");
+  if (error) return { ok: false, reason: "failed" };
+  return { ok: true };
 }
 
 // 브라우저가 업로드한 뒤 photo_path만 갱신한다. 경로는 항상 {teamId}/{playerId}.jpg

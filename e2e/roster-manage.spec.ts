@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { addMember, readPlayer, seedPlayers } from "./helpers/db";
+import { addMember, hasPrivateRow, listPhotoFiles, readPlayer, seedPlayers } from "./helpers/db";
 
 // 새 모임을 만들고 팀원을 심은 뒤 멤버 관리 화면으로 간다
 async function setup(page: Page, names: string[]) {
@@ -122,4 +122,29 @@ test("사진을 올리면 photo_path가 저장되고 서명 URL로 표시된다"
   await expect.poll(async () => (await readPlayer(teamId, "김민수")).photo_path).toMatch(/\.jpg$/);
   await page.reload();
   await expect(page.locator("ul img").first()).toHaveAttribute("src", /token=/);
+});
+
+test("사진·연락처 지우기는 저장소 파일과 player_private 행까지 지운다", async ({ page }) => {
+  const teamId = await setup(page, ["김민수"]);
+  await page.getByRole("button", { name: /김민수/ }).click();
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  await page.getByLabel("사진 파일").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("사진을 바꿨어요")).toBeVisible();
+  await page.getByLabel("전화번호").fill("010-1111-2222");
+  await page.getByRole("button", { name: "저장" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const before = await readPlayer(teamId, "김민수");
+  expect(await listPhotoFiles(teamId)).toHaveLength(1);
+  expect(await hasPrivateRow(before.id)).toBe(true);
+
+  await page.getByRole("button", { name: /김민수/ }).click();
+  await page.getByRole("button", { name: "사진·연락처 지우기" }).click();
+  await page.getByRole("button", { name: "지우기", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  expect(await listPhotoFiles(teamId)).toEqual([]);
+  expect(await hasPrivateRow(before.id)).toBe(false);
+  expect((await readPlayer(teamId, "김민수")).photo_path).toBeNull();
 });

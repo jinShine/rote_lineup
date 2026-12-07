@@ -1,19 +1,15 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 import { archivePlayer, clearPersonalData, updatePlayer, updatePrivate } from "@/features/roster/actions";
+import { POSITIONS } from "@/features/roster/positions";
 import { uploadPhoto } from "@/features/roster/uploadPhoto";
 import type { RosterPlayer } from "./RosterManager";
-
-const POSITIONS = {
-  futsal: ["GK", "DF", "MF", "FW", "피보", "아라"],
-  soccer: ["GK", "CB", "LB", "RB", "DM", "CM", "AM", "LW", "RW", "ST"],
-} as const;
 
 type Mode = "edit" | "confirmArchive" | "confirmClear";
 
@@ -55,6 +51,11 @@ function PosPicker({
   );
 }
 
+// 운영자 전용 작업 실패 문구
+function ownerError(reason: "forbidden" | "failed") {
+  return reason === "forbidden" ? "운영자만 할 수 있어요." : "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
+}
+
 export function PlayerEditSheet({
   player,
   sport,
@@ -75,9 +76,17 @@ export function PlayerEditSheet({
   const [subPos, setSubPos] = useState(player.subPos);
   const [memo, setMemo] = useState(player.memo ?? "");
   const [phone, setPhone] = useState(player.phone ?? "");
-  const [photoUrl, setPhotoUrl] = useState(player.photoUrl);
+  // 업로드 직후 줄인 사진 미리보기. 서버 새로고침으로 photoUrl이 바뀌면 서버 값을 쓴다
+  const [preview, setPreview] = useState<{ url: string; base: string | null } | null>(null);
+  const photoUrl = preview && preview.base === player.photoUrl ? preview.url : player.photoUrl;
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 미리보기 object URL은 바뀌거나 시트가 닫힐 때 해제한다
+  useEffect(() => {
+    if (!preview) return;
+    return () => URL.revokeObjectURL(preview.url);
+  }, [preview]);
 
   // 실패해도 시트를 닫지 않고 문구를 보여준다
   const run = (task: () => Promise<boolean | void>, done?: string) => {
@@ -107,7 +116,13 @@ export function PlayerEditSheet({
         );
         return false;
       }
-      if (isOwner) await updatePrivate(player.id, { memo, phone });
+      if (isOwner) {
+        const priv = await updatePrivate(player.id, { memo, phone });
+        if (!priv.ok) {
+          setError(ownerError(priv.reason));
+          return false;
+        }
+      }
     }, "저장했어요");
 
   const onPhoto = (file: File | undefined) => {
@@ -115,8 +130,8 @@ export function PlayerEditSheet({
     setError(null);
     startTransition(async () => {
       try {
-        await uploadPhoto(player.id, file);
-        setPhotoUrl(URL.createObjectURL(file));
+        const resized = await uploadPhoto(player.id, file);
+        setPreview({ url: URL.createObjectURL(resized), base: player.photoUrl });
         toast("사진을 바꿨어요");
         router.refresh();
       } catch {
@@ -142,7 +157,12 @@ export function PlayerEditSheet({
             className="border-danger/40 text-danger"
             onClick={() =>
               run(
-                () => (archive ? archivePlayer(player.id) : clearPersonalData(player.id)),
+                async () => {
+                  const result = await (archive ? archivePlayer(player.id) : clearPersonalData(player.id));
+                  if (result.ok) return;
+                  setError(ownerError(result.reason));
+                  return false;
+                },
                 archive ? "삭제했어요" : "지웠어요",
               )
             }

@@ -26,7 +26,7 @@ export async function resizeToJpeg(file: Blob, max = PHOTO_MAX_SIDE): Promise<Bl
 }
 
 // 줄인 사진을 private 버킷에 올리고 photo_path를 갱신한다
-export async function uploadPhoto(playerId: string, file: File): Promise<void> {
+export async function uploadPhoto(playerId: string, file: File): Promise<Blob> {
   const supabase = createBrowserSupabase();
   const { data: player, error } = await supabase.from("players").select("team_id").eq("id", playerId).single();
   if (error || !player) throw new Error("forbidden");
@@ -36,4 +36,6 @@ export async function uploadPhoto(playerId: string, file: File): Promise<void> {
     .upload(`${player.team_id}/${playerId}.jpg`, jpeg, { upsert: true, contentType: "image/jpeg" });
   if (uploadError) throw new Error("upload_failed");
   await setPhotoPath(playerId);
+  // 화면 미리보기에 줄인 사진을 쓸 수 있도록 돌려준다
+  return jpeg;
 }
