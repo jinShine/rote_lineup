@@ -65,3 +65,32 @@ export async function hasPrivateRow(playerId: string): Promise<boolean> {
   if (error) throw error;
   return data !== null;
 }
+
+// 테스트 전용: 모임의 현재 초대 토큰
+export async function readInviteToken(teamId: string): Promise<string> {
+  const { data, error } = await admin().from("teams").select("invite_token").eq("id", teamId).single();
+  if (error) throw error;
+  return data.invite_token;
+}
+
+// 테스트 전용: 선수를 seed 사용자에 연결한다
+export async function linkPlayer(teamId: string, email: string, playerName: string) {
+  const db = admin();
+  const { data: users, error } = await db.auth.admin.listUsers({ perPage: 200 });
+  if (error) throw error;
+  const user = users.users.find((u) => u.email === email);
+  if (!user) throw new Error(`seed user not found: ${email}`);
+  const { data: player, error: pe } = await db
+    .from("players")
+    .select("id")
+    .eq("team_id", teamId)
+    .eq("display_name", playerName)
+    .single();
+  if (pe) throw pe;
+  const { error: ue } = await db
+    .from("team_members")
+    .update({ player_id: player.id })
+    .eq("team_id", teamId)
+    .eq("user_id", user.id);
+  if (ue) throw ue;
+}

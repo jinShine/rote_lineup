@@ -2,7 +2,7 @@
 
 import { useToast } from "@/components/ui/Toast";
 
-// 초대 링크를 클립보드에 복사한다. 가입 경로(/join)는 Task 9에서 만든다
+// 초대 링크를 클립보드에 복사한다. 링크는 /join/{token} 가입 화면으로 이어진다
 export function InviteCopyRow({ inviteToken }: { inviteToken: string }) {
   const toast = useToast();
 

@@ -37,3 +37,58 @@ export async function createTeam(_prev: CreateTeamState, formData: FormData): Pr
   // redirect는 예외로 동작하므로 try 밖에서 호출한다
   redirect(`/t/${teamId}/roster/add?onboarding=1`);
 }
+
+// ───────────────────────── 가입 멤버 관리 · 운영자 전용 ─────────────────────────
+
+export type MemberActionResult =
+  | { ok: true }
+  | { ok: false; reason: "forbidden" | "last_owner" | "player_taken" | "failed" };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// RPC 오류 문구를 화면용 사유로 바꾼다
+function memberReason(message: string): Extract<MemberActionResult, { ok: false }>["reason"] {
+  if (message.includes("not_owner")) return "forbidden";
+  if (message.includes("last_owner")) return "last_owner";
+  if (message.includes("player_taken")) return "player_taken";
+  return "failed";
+}
+
+// 초대 링크 재발급: 옛 링크는 즉시 만료된다
+export async function regenerateInvite(
+  teamId: string,
+): Promise<{ ok: true; token: string } | { ok: false; reason: "forbidden" | "failed" }> {
+  if (!UUID_RE.test(teamId)) return { ok: false, reason: "failed" };
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("regenerate_invite", { p_team: teamId });
+  if (error || !data) return { ok: false, reason: error && memberReason(error.message) === "forbidden" ? "forbidden" : "failed" };
+  return { ok: true, token: data };
+}
+
+// 멤버 내보내기: 계정을 지우고 이 모임에 다시 들어오지 못하게 막는다
+export async function kickMember(teamId: string, userId: string): Promise<MemberActionResult> {
+  if (!UUID_RE.test(teamId) || !UUID_RE.test(userId)) return { ok: false, reason: "failed" };
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.rpc("kick_member", { p_team: teamId, p_user: userId });
+  return error ? { ok: false, reason: memberReason(error.message) } : { ok: true };
+}
+
+// 계정-선수 연결 수정. playerId가 null이면 연결을 끊는다
+export async function relinkMember(teamId: string, userId: string, playerId: string | null): Promise<MemberActionResult> {
+  if (!UUID_RE.test(teamId) || !UUID_RE.test(userId) || (playerId !== null && !UUID_RE.test(playerId))) {
+    return { ok: false, reason: "failed" };
+  }
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.rpc("relink_member", { p_team: teamId, p_user: userId, p_player: playerId });
+  return error ? { ok: false, reason: memberReason(error.message) } : { ok: true };
+}
+
+// 운영자 지정·해제. 마지막 운영자는 내릴 수 없다
+export async function setMemberRole(teamId: string, userId: string, role: "owner" | "member"): Promise<MemberActionResult> {
+  if (!UUID_RE.test(teamId) || !UUID_RE.test(userId) || (role !== "owner" && role !== "member")) {
+    return { ok: false, reason: "failed" };
+  }
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.rpc("set_member_role", { p_team: teamId, p_user: userId, p_role: role });
+  return error ? { ok: false, reason: memberReason(error.message) } : { ok: true };
+}
