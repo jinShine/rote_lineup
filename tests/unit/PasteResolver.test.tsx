@@ -18,8 +18,15 @@ describe("PasteResolver", () => {
     const submit = screen.getByRole("button", { name: "모든 이름을 확인해주세요" });
     expect(submit).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "김민수B" }));
+    // 조작된 추천(92)은 없고, 추천 칩과 직접 입력 칩만 있다
+    expect(screen.getByRole("button", { name: "김민수B" })).toBeInTheDocument();
     expect(screen.queryByText(/\(92\)/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /\(92\)/ })).toBeNull();
+    // 직접 입력: 두 번째 카드의 이름 입력칸으로 포커스가 간다
+    await user.click(screen.getByRole("button", { name: "직접 입력" }));
+    expect(screen.getAllByLabelText("김민수 이름")[1]).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "김민수B" }));
     const ready = screen.getByRole("button", { name: "3명 팀원으로 저장" });
     expect(ready).toBeEnabled();
   });
