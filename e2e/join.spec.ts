@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
-import { loginAs } from "./helpers/login";
+import { expireAccessToken, loginAs, readRefreshToken } from "./helpers/login";
 import { addMember, linkPlayer, readInviteToken, seedPlayers } from "./helpers/db";
 
 // 새 모임을 만들고 팀원을 심은 뒤 { teamId, token, owner 페이지 }를 돌려준다
@@ -218,6 +218,28 @@ test("운영자가 가입 멤버 화면에서 자기 계정을 선수와 연결�
   await sheet.getByRole("button", { name: "박서진" }).click();
   await expect(owner.getByText("박서진님으로 연결했어요")).toBeVisible();
   await expect(me).toContainText("박서진 선수와 연결됨");
+  await ownerCtx.close();
+});
+
+test("만료된 세션으로 초대 링크를 열어도 10초 뒤 선수를 고를 수 있다", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const { teamId, token, ownerCtx } = await setup(browser);
+  await addMember(teamId, "member@rote.test", "member");
+  const page = await memberPage(browser);
+  await expireAccessToken(page);
+  const before = await readRefreshToken(page);
+
+  await page.goto(`/join/${token}`);
+  await expect(page.getByRole("heading", { name: "나는 누구인가요?" })).toBeVisible();
+  // proxy가 갱신한 새 세션을 쿠키에 저장했다(옛 refresh token은 이미 사용됨)
+  expect(await readRefreshToken(page)).not.toBe(before);
+
+  // refresh_token_reuse_interval(10초)이 지나도 저장된 새 토큰으로 요청한다
+  await page.waitForTimeout(11_000);
+  await page.getByRole("button", { name: "이준호" }).click();
+  await page.waitForURL(`**/t/${teamId}`);
+  await expect(page.getByText("이준호님으로 FC 수요일에 합류했어요")).toBeVisible();
+  await page.context().close();
   await ownerCtx.close();
 });
 
