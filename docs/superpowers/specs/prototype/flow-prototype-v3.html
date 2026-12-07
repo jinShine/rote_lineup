@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>로테 · 전체 흐름 프로토타입 v3</title>
+<style>
+:root{
+  --bg:#0b0f14;--bg2:#0f141b;--card:#151b23;--card2:#1b222c;--line:#262f3b;--text:#f3f4f6;--sub:#8b95a3;--mute:#5b6573;
+  --lime:#c6ff3d;--limeDim:rgba(198,255,61,.14);--warn:#ffb020;--ok:#34d399;--danger:#ff6b6b;
+  --pitch:radial-gradient(ellipse at 50% 50%,#17321f,#0e2015);--pline:rgba(255,255,255,.2);
+  font-family:-apple-system,BlinkMacSystemFont,"Pretendard","Apple SD Gothic Neo","Noto Sans KR",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#06080b;color:var(--text)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+input{font:inherit}
+.app{display:grid;grid-template-columns:250px 400px minmax(260px,360px);gap:28px;justify-content:center;padding:28px 20px;min-height:100vh}
+@media(max-width:1060px){.app{grid-template-columns:400px}.flow,.notes{order:2}}
+.flow h1{font-size:18px;margin:0 0 4px;letter-spacing:-.4px}.flow h1 b{color:var(--lime)}
+.flow .lead{font-size:12px;color:var(--sub);margin:0 0 16px;line-height:1.5}
+.grp{margin-bottom:14px}
+.grp .gt{font-size:10px;font-weight:800;letter-spacing:.8px;color:var(--mute);margin:0 0 4px}
+.step{display:flex;gap:10px;align-items:center;width:100%;text-align:left;padding:7px 10px;border-radius:10px;font-size:13px;color:var(--sub)}
+.step .n{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);font-size:10px;display:flex;align-items:center;justify-content:center;flex:none}
+.step:hover{background:var(--card)}
+.step.on{background:var(--card);color:var(--text)}
+.step.on .n{background:var(--lime);color:#111;border-color:var(--lime);font-weight:800}
+.step.done .n{border-color:var(--lime);color:var(--lime)}
+.phone{width:400px;height:820px;border-radius:44px;border:8px solid #000;background:var(--bg);position:relative;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px #222}
+.sb{height:34px;display:flex;justify-content:space-between;align-items:center;padding:0 24px;font-size:12px;font-weight:700}
+.screen{position:absolute;top:34px;left:0;right:0;bottom:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none}
+.screen::-webkit-scrollbar{display:none}
+.pad{padding:6px 18px 130px}
+.hdr{display:flex;align-items:center;gap:10px;padding:8px 18px 10px;position:sticky;top:0;background:var(--bg);z-index:5}
+.hdr .back{width:32px;height:32px;border-radius:10px;background:var(--card);display:flex;align-items:center;justify-content:center;font-size:18px}
+.hdr .t{font-size:16px;font-weight:800;letter-spacing:-.3px;flex:1}
+.hdr .r{font-size:12px;color:var(--sub)}
+h2.big{font-size:24px;letter-spacing:-.6px;margin:8px 0 4px;line-height:1.25}
+.muted{color:var(--sub);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+.row{display:flex;align-items:center;gap:10px}
+.sp{flex:1}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700;background:var(--card2);color:var(--sub);border:1px solid var(--line)}
+.chip.lime{background:var(--limeDim);color:var(--lime);border-color:rgba(198,255,61,.3)}
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;height:54px;border-radius:16px;font-weight:800;font-size:16px;width:100%;transition:transform .08s}
+.btn:active{transform:scale(.98)}
+.btn.pri{background:var(--lime);color:#0b0f14}
+.btn.sec{background:var(--card2);border:1px solid var(--line)}
+.btn.kakao{background:#fee500;color:#191919}
+.btn.sm{height:40px;font-size:13px;border-radius:12px;width:auto;padding:0 14px}
+.cta{position:absolute;left:0;right:0;bottom:0;padding:14px 18px 26px;background:linear-gradient(transparent,var(--bg) 30%);z-index:20}
+.lbl{font-size:12px;color:var(--sub);font-weight:700;margin:18px 0 8px}
+.seg{display:flex;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px;gap:4px}
+.seg button{flex:1;height:38px;border-radius:10px;font-size:14px;font-weight:700;color:var(--sub)}
+.seg button.on{background:var(--card2);color:var(--text);box-shadow:inset 0 0 0 1px var(--lime)}
+.seg.sm button{height:30px;font-size:12px}
+.field{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:10px;font-size:15px}
+.field input{flex:1;background:none;border:0;color:var(--text);outline:none;font-size:15px}
+.field small{color:var(--sub);font-size:12px}
+.stepper{display:flex;align-items:center;gap:12px}
+.stepper button{width:34px;height:34px;border-radius:10px;background:var(--card2);font-size:18px;font-weight:700}
+.stepper b{min-width:54px;text-align:center;font-size:17px}
+.reco{margin-top:14px;border-radius:16px;padding:14px;background:linear-gradient(135deg,rgba(198,255,61,.12),rgba(198,255,61,.03));border:1px solid rgba(198,255,61,.3)}
+.reco .k{font-size:11px;color:var(--lime);font-weight:800;letter-spacing:.4px}
+.reco .v{font-size:20px;font-weight:800;margin:4px 0 2px}
+.av{width:36px;height:36px;border-radius:50%;background:var(--card2);display:flex;align-items:center;justify-content:center;flex:none;border:1px solid var(--line)}
+.av svg{width:20px;height:20px;fill:var(--mute)}
+.av.sm{width:28px;height:28px}.av.sm svg{width:16px;height:16px}
+.list .it{display:flex;align-items:center;gap:12px;padding:10px 4px;border-bottom:1px solid var(--line)}
+.list .it:last-child{border-bottom:0}
+.list .nm{font-size:15px;font-weight:600}
+.list .ds{font-size:12px;color:var(--sub)}
+.ck{width:24px;height:24px;border-radius:8px;border:1.5px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;color:#0b0f14;flex:none}
+.ck.on{background:var(--lime);border-color:var(--lime)}
+.tabs2{display:flex;border-bottom:1px solid var(--line);margin:0 -18px 10px;padding:0 18px}
+.tabs2 button{padding:12px 4px;margin-right:18px;font-size:14px;font-weight:700;color:var(--sub);border-bottom:2px solid transparent}
+.tabs2 button.on{color:var(--text);border-color:var(--lime)}
+textarea{width:100%;min-height:96px;background:var(--card);border:1px solid var(--line);border-radius:14px;color:var(--text);padding:12px;font:inherit;font-size:14px;resize:none}
+/* 붙여넣기 해석 칩 */
+.pi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin-top:8px}
+.pi.warn{border-color:rgba(255,176,32,.45)}
+.pi.bad{border-color:rgba(255,107,107,.55)}
+.pi .top{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700}
+.pi .q{font-size:12px;color:var(--sub);margin:6px 0 8px}
+.pi .acts{display:flex;gap:6px;flex-wrap:wrap}
+.pi .acts button{padding:7px 12px;border-radius:10px;background:var(--card2);font-size:12px;font-weight:700;border:1px solid var(--line)}
+.pi .acts button.pri{background:var(--lime);color:#111;border-color:var(--lime)}
+.pi input{background:var(--bg2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:6px 8px;width:120px;font-size:13px}
+.pi .err{font-size:12px;color:var(--danger);margin-top:6px}
+/* 팀 배지: 색 + 글자 (색약 대응) */
+.tb{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 4px;border-radius:6px;font-size:11px;font-weight:900;flex:none;border:1px solid rgba(255,255,255,.25)}
+.tb.lg{min-width:26px;height:26px;font-size:13px;border-radius:8px}
+.teams{display:grid;gap:10px}
+.tcard{border-radius:16px;padding:12px;background:var(--card);border:1px solid var(--line)}
+.tcard .th{display:flex;align-items:center;gap:8px;font-weight:800;margin-bottom:8px}
+.tnames{display:flex;flex-wrap:wrap;gap:6px}
+.tn{font-size:13px;padding:6px 10px;border-radius:10px;background:var(--card2);opacity:0;transform:translateY(-8px);animation:drop .35s forwards}
+@keyframes drop{to{opacity:1;transform:none}}
+.ladder{display:flex;justify-content:center;margin:10px 0}
+.ladder path{fill:none;stroke-width:3;stroke-linecap:round;stroke-dasharray:600;stroke-dashoffset:600;animation:draw 1.4s ease forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.ladder path,.tn{animation:none;opacity:1;transform:none;stroke-dashoffset:0}}
+.swr{display:flex;align-items:center;gap:8px;padding:8px 0}
+.sw{width:26px;height:26px;border-radius:8px;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.sw.on{border-color:#fff;outline:2px solid var(--bg);outline-offset:-4px}
+/* 쿼터 */
+.qbar{display:flex;gap:6px;overflow-x:auto;padding:2px 18px 10px;margin:0 -18px;scrollbar-width:none}
+.qbar::-webkit-scrollbar{display:none}
+.qb{flex:none;min-width:58px;padding:7px 10px;border-radius:12px;background:var(--card);border:1px solid var(--line);text-align:center;font-size:12px;font-weight:800;color:var(--sub);transition:box-shadow .3s}
+.qb small{display:flex;gap:3px;justify-content:center;margin-top:4px}
+.qb small .tb{min-width:15px;height:15px;font-size:9px;border-radius:4px;padding:0 2px}
+.qb.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.qb.add{border-style:dashed;color:var(--lime);border-color:rgba(198,255,61,.4)}
+.qb.flash,.mrow.flash{box-shadow:0 0 0 2px var(--lime)}
+.mbar{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:800;margin:4px 2px 8px}
+.pitch{position:relative;height:430px;border-radius:18px;background:var(--pitch);overflow:hidden;touch-action:none;border:1px solid #1c3424}
+.pitch.soccer{height:470px}
+.pitch .ln{position:absolute;border:1.5px solid var(--pline)}
+.pitch .mid{left:5%;right:5%;top:50%;border-width:1.5px 0 0}
+.pitch .cc{left:50%;top:50%;width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:50%}
+.pitch.half .cc{top:0}
+.pitch .bxT{left:28%;right:28%;top:0;height:11%;border-top:0;border-radius:0 0 40px 40px}
+.pitch .bxB{left:28%;right:28%;bottom:0;height:11%;border-bottom:0;border-radius:40px 40px 0 0}
+.pitch.soccer .bxT,.pitch.soccer .bxB{left:20%;right:20%;height:15%;border-radius:0}
+.pitch .gaT{left:37%;right:37%;top:0;height:5%;border-top:0}
+.pitch .gaB{left:37%;right:37%;bottom:0;height:5%;border-bottom:0}
+.pitch.half .bxB{height:8%}.pitch.half.soccer .bxB{height:12%}
+.tok{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:3px;z-index:3;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+.tok i{position:relative;width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:10px;font-weight:900;box-shadow:0 2px 6px rgba(0,0,0,.45);border:2px solid rgba(255,255,255,.35)}
+.tok i em{position:absolute;right:-5px;top:-5px;width:16px;height:16px;border-radius:50%;background:#0b0f14;color:#fff;font-size:9px;font-style:normal;font-weight:900;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.5)}
+.tok span{font-size:11px;font-weight:700;white-space:nowrap;text-shadow:0 1px 3px #000}
+.tok.small i{width:26px;height:26px;font-size:8px}.tok.small span{font-size:9px}.tok.small i em{width:13px;height:13px;font-size:8px}
+.tok.me i{box-shadow:0 0 0 3px #fff,0 0 16px rgba(255,255,255,.5)}
+.tok.me span{background:#fff;color:#0b0f14;padding:1px 7px;border-radius:7px;text-shadow:none;font-weight:900}
+.tok.drag{cursor:grabbing;z-index:10}.tok.drag i{transform:scale(1.15)}
+.bench{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12px;color:var(--sub);flex-wrap:wrap}
+.pubbar{position:absolute;left:12px;right:12px;bottom:22px;z-index:20;background:#1d2530;border:1px solid var(--line);border-radius:18px;padding:10px 10px 10px 16px;display:flex;align-items:center;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+.pubbar .msg{flex:1;font-size:13px}.pubbar .msg b{color:var(--lime)}
+.save{font-size:11px;display:flex;align-items:center;gap:5px;color:var(--sub)}
+.save i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block}
+.save.ing i{background:var(--warn);animation:pulse 1s infinite}
+.save.err i{background:var(--danger)}
+@keyframes pulse{50%{opacity:.3}}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.55);z-index:40;opacity:0;pointer-events:none;transition:.2s}
+.dim.on{opacity:1;pointer-events:auto}
+.sheet{position:absolute;left:0;right:0;bottom:0;z-index:41;background:var(--card);border-radius:24px 24px 0 0;padding:10px 18px 28px;transform:translateY(100%);transition:transform .25s cubic-bezier(.2,.8,.2,1);max-height:84%;overflow-y:auto;border-top:1px solid var(--line)}
+.sheet.on{transform:none}
+.sheet .grab{width:40px;height:4px;border-radius:2px;background:var(--line);margin:0 auto 14px}
+.sheet h3{margin:0 0 4px;font-size:18px;letter-spacing:-.3px;display:flex;align-items:center;gap:8px}
+.opt{display:flex;align-items:center;gap:12px;width:100%;padding:14px;border-radius:14px;background:var(--card2);margin-top:8px;text-align:left;font-size:15px;font-weight:700}
+.opt small{display:block;font-weight:500;color:var(--sub);font-size:12px;margin-top:2px}
+.opt .ic{width:36px;height:36px;border-radius:10px;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:16px;flex:none}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.gbtn{padding:12px 6px;border-radius:12px;background:var(--card2);font-size:13px;font-weight:700;text-align:center}
+.gbtn.on{background:var(--lime);color:#111}
+.gbtn small{display:block;font-size:10px;color:var(--sub);font-weight:600;margin-top:2px}
+.toast{position:absolute;left:50%;top:50px;transform:translate(-50%,-20px);background:#f3f4f6;color:#0b0f14;padding:10px 16px;border-radius:12px;font-size:13px;font-weight:700;z-index:60;opacity:0;transition:.25s;pointer-events:none;width:max-content;max-width:340px;text-align:center}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+.live{position:sticky;top:50px;z-index:6;margin:0 0 12px;background:#1a2414;border:1px solid rgba(198,255,61,.45);border-radius:14px;padding:10px 12px;font-size:13px;display:flex;gap:8px;align-items:center;animation:drop .3s forwards}
+.live b{color:var(--lime)}
+.mecard{border-radius:20px;padding:16px;background:linear-gradient(160deg,#1a2014,#121820 60%);border:1px solid rgba(198,255,61,.3)}
+.mecard .who{font-size:13px;color:var(--sub)}
+.mecard .team{font-size:26px;font-weight:900;letter-spacing:-.6px;margin:2px 0 12px;display:flex;align-items:center;gap:8px}
+.qs{display:flex;gap:5px}
+.q{flex:1;text-align:center;border-radius:10px;padding:7px 0;font-size:11px;font-weight:800}
+.q small{display:block;font-weight:600;font-size:10px;opacity:.85;margin-top:1px}
+.q.rest{border:1px dashed var(--line);color:var(--mute)}
+.q.next{outline:2px solid #fff;outline-offset:2px}
+.mrow{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 6px;border-radius:16px;background:var(--card);border:1px solid var(--line);margin-bottom:8px;transition:transform .18s;position:relative}
+.mrow.dragging{transition:none;z-index:5;background:var(--card2);box-shadow:0 12px 30px rgba(0,0,0,.5);border-color:var(--lime)}
+.mrow .hd{width:30px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:18px;cursor:grab;touch-action:none}
+.mrow .no{font-size:13px;font-weight:900;width:44px}
+.mrow .vs{flex:1;display:flex;align-items:center;gap:6px;font-weight:800;font-size:14px}
+.mrow .rest{font-size:11px;color:var(--sub);display:flex;align-items:center;gap:4px}
+.score{display:flex;align-items:center;justify-content:center;gap:18px;padding:18px 0}
+.score .tm{text-align:center}
+.score .tm .nm{font-size:13px;font-weight:800;display:flex;align-items:center;gap:6px;justify-content:center}
+.score .num{font-size:64px;font-weight:900;letter-spacing:-3px;line-height:1}
+.score .colon{font-size:40px;color:var(--mute);font-weight:800}
+.gbig{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gbig button{height:88px;border-radius:20px;font-size:17px;font-weight:900;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:var(--card2);border:2px solid}
+.gbig small{font-size:11px;font-weight:700;color:var(--sub)}
+.feed .fi{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+.feed .fi.void{opacity:.4;text-decoration:line-through}
+.tag{font-size:10px;font-weight:800;padding:3px 7px;border-radius:6px;background:rgba(255,176,32,.15);color:var(--warn)}
+.netchip{font-size:11px;padding:5px 10px;border-radius:999px;background:var(--card2);color:var(--sub);border:1px solid var(--line)}
+.netchip.off{color:var(--danger);border-color:rgba(255,107,107,.4)}
+.stand{width:100%;border-collapse:collapse;font-size:14px}
+.stand td,.stand th{padding:9px 4px;text-align:center;border-bottom:1px solid var(--line)}
+.stand th{font-size:11px;color:var(--sub);font-weight:700}
+.stand td:first-child,.stand th:first-child{text-align:left}
+.sumtext{white-space:pre-wrap;font-size:13px;line-height:1.6;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:14px;color:#d1d5db}
+.kakaoBg{background:#b2c7da;border-radius:16px;padding:14px;margin-top:12px}
+.kbub{background:#fff;color:#111;border-radius:12px;overflow:hidden;width:240px}
+.kbub .img{height:110px;background:radial-gradient(ellipse at 50% 60%,#1d3a26,#0b0f14);display:flex;align-items:center;justify-content:center;color:var(--lime);font-weight:900;font-size:22px}
+.kbub .tx{padding:10px 12px;font-size:13px}.kbub .tx b{display:block;margin-bottom:2px}.kbub .tx span{color:#666;font-size:11px}
+.hero{min-height:100%;display:flex;flex-direction:column;padding:40px 22px 30px}
+.hero .logo{font-size:44px;font-weight:900;letter-spacing:-2px;color:var(--lime)}
+.hero .tag{font-size:26px;font-weight:800;line-height:1.3;letter-spacing:-.6px;margin:18px 0 10px;color:var(--text);background:none;padding:0}
+.hero .art{flex:1;display:flex;align-items:center;justify-content:center}
+.notes{align-self:start;position:sticky;top:28px}
+.notes .tag2{font-size:11px;font-weight:800;color:var(--lime);letter-spacing:.5px}
+.notes h3{font-size:20px;margin:4px 0 6px;letter-spacing:-.4px}
+.notes .who{font-size:12px;color:var(--sub);margin-bottom:14px}
+.notes ul{padding-left:16px;margin:0;font-size:13px;line-height:1.65;color:#cbd2db}
+.notes li{margin-bottom:6px}
+.notes .try{margin-top:16px;padding:12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--sub);line-height:1.6}
+.notes .try b{color:var(--text)}
+.notes .sim{margin-top:10px;width:100%;padding:12px;border-radius:12px;border:1px dashed rgba(198,255,61,.5);color:var(--lime);font-size:13px;font-weight:700;text-align:left}
+.navbtns{display:flex;gap:8px;margin-top:16px}
+.navbtns button{flex:1;height:40px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-size:13px;font-weight:700}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="flow">
+    <h1><b>로테</b> 전체 흐름 v3</h1>
+    <p class="lead">단계를 누르거나 폰 화면 버튼으로 이동해요. 드래그, 득점, 순서 변경은 실제로 해볼 수 있어요.</p>
+    <div id="flowList"></div>
+  </aside>
+  <main>
+    <div class="phone">
+      <div class="sb"><span>9:41</span><span>LTE 100%</span></div>
+      <div class="screen" id="screen"></div>
+      <div class="dim" id="dim" onclick="closeSheet()"></div>
+      <div class="sheet" id="sheet"></div>
+      <div class="toast" id="toast"></div>
+    </div>
+  </main>
+  <aside class="notes" id="notes"></aside>
+</div>
+
+<script>
+// ───────── 데이터 ─────────
+// 동명이인은 모임 안에서 표시 이름을 겹치지 않게 등록한다: 김민수B, 김민수(92)
+let MEMBERS=["김민수B","이준호","박서진","최도윤","정우성","한지훈","오세훈","윤태오","강하늘","임재민","서동현","조현우","신유찬","배성민","류건우","홍지섭","문태양","김민수(92)","송하준","장도현","권예준"];
+const POS_OF={"이준호":"GK","오세훈":"GK","배성민":"GK"};
+const LAST=new Set(MEMBERS.slice(0,18));
+const LINKED=new Set(["박서진","이준호","김민수(92)"]); // 이미 다른 계정과 연결된 선수
+const ME="김민수B";
+const TEMP=new Set();
+// 색약에서도 구분되는 기본 팀 색 (밝기 차이가 큰 조합) + 항상 글자 배지를 함께 표시
+const BIBS=[["주황","#ff8a3d"],["하늘","#4cc3ff"],["흰색","#e8ecf1"],["형광","#d4ff3a"],["빨강","#ff4d4f"],["파랑","#2f6bff"],["검정","#2a2f36"]];
+const FORMS={
+ futsal:{4:["1-2",[["GK",50,.03],["DF",50,.4],["FW",28,.8],["FW",72,.8]]],
+         5:["2-2",[["GK",50,.03],["DF",30,.38],["DF",70,.38],["FW",32,.8],["FW",68,.8]]],
+         6:["2-1-2",[["GK",50,.03],["DF",27,.33],["DF",73,.33],["MF",50,.58],["FW",30,.84],["FW",70,.84]]],
+         7:["3-2-1",[["GK",50,.03],["DF",22,.3],["DF",50,.27],["DF",78,.3],["MF",35,.6],["MF",65,.6],["FW",50,.87]]]},
+ soccer:{8:["3-3-1",[["GK",50,.03],["DF",25,.3],["DF",50,.26],["DF",75,.3],["MF",22,.6],["MF",50,.57],["MF",78,.6],["FW",50,.88]]],
+         9:["3-3-2",[["GK",50,.03],["DF",25,.3],["DF",50,.26],["DF",75,.3],["MF",22,.6],["MF",50,.57],["MF",78,.6],["FW",36,.88],["FW",64,.88]]],
+         11:["4-4-2",[["GK",50,.03],["LB",14,.32],["CB",38,.26],["CB",62,.26],["RB",86,.32],["LM",14,.62],["CM",38,.57],["CM",62,.57],["RM",86,.62],["ST",38,.88],["ST",62,.88]]]}
+};
+const S={
+  screen:"landing",draft:false,sport:"futsal",format:5,period:"quarter",teamCount:3,qmin:15,rental:120,brk:15,
+  colors:{A:"#ff8a3d",B:"#4cc3ff",C:"#e8ecf1"},
+  selected:new Set(LAST),tab:"load",paste:[],pasteRaw:"",
+  teams:null,quarters:[],cur:0,pos:{},unpub:0,published:false,me:null,vshow:null,
+  goals:[],offline:false,pending:0,saving:"ok",excluded:new Set(),drawnOnce:false,seeded:false,
+  live:null,flash:new Set(),joinStep:0,roster:[],rosterRaw:"김민수, 김민수, 이준호, 박서진, 최도윤, 정우성, 한지훈"
+};
+let qidSeq=1,gid=10;
+
+// ───────── 흐름 지도 ─────────
+const FLOW=[
+ {g:"처음 시작",items:[["landing","랜딩"],["create","모임 만들기 (운영자)"],["roster","팀원 등록 · 동명이인"],["join","초대받은 멤버 합류"]]},
+ {g:"준비 · 전날",items:[["home","모임 홈"],["setup","다음 경기 만들기"],["attend","참석자 고르기"],["draw","팀 추첨"],["edit","라인업 편집"],["share","게시 · 공유"]]},
+ {g:"참석자",items:[["viewer","보기 링크 (로그인 없음)"]]},
+ {g:"경기 당일 · 가입 멤버 누구나",items:[["order","대진 순서 바꾸기"],["exclude","선수 제외 · 빈자리"],["goal","득점 기록"]]},
+ {g:"마무리",items:[["result","결과 공유 → 다음 경기"]]},
+];
+const ORDER=FLOW.flatMap(g=>g.items.map(i=>i[0]));
+function renderFlow(){
+  let n=0,html="";const ci=ORDER.indexOf(S.screen);
+  for(const g of FLOW){html+=`<div class="grp"><div class="gt">${g.g}</div>`;
+    for(const [id,label] of g.items){n++;const i=ORDER.indexOf(id);
+      html+=`<button class="step ${id===S.screen?"on":i<ci?"done":""}" onclick="go('${id}')"><span class="n">${n}</span>${label}</button>`}
+    html+=`</div>`}
+  document.getElementById("flowList").innerHTML=html;
+}
+
+// ───────── 설명 패널 ─────────
+const NOTES={
+ landing:{t:"랜딩",w:"처음 온 사람",b:["<b>카카오로 시작하기</b>를 누르면 모임을 만들고, 만든 사람이 <b>운영자</b>가 돼요.","<b>로그인 없이 라인업 짜보기</b>는 바로 명단을 붙여넣고 추첨과 배치까지 해볼 수 있어요. 이 브라우저에 저장돼요.","로그인 없이 짠 라인업은 <b>게시하는 순간</b> 카카오 로그인을 받고, 지금 명단으로 모임을 자동으로 만들어요."],try:"두 버튼을 각각 눌러보세요. 로그인 없이 시작하면 라인업 편집의 <b>게시하기</b>에서 로그인을 요청해요."},
+ create:{t:"모임 만들기",w:"운영자 (만든 사람)",b:["모임 이름, <b>기본 종목(풋살/축구)</b>, 평소 구장만 받아요. 종목은 경기마다 바꿀 수 있어요.","평소 구장은 다음 경기 만들기의 기본값이 돼요."],try:"종목을 축구로 바꾸고 다음으로 넘어가 보세요. 경기 만들기에도 이어져요."},
+ roster:{t:"팀원 등록 · 동명이인",w:"운영자 · 멤버",b:["단톡방 명단을 붙여넣어 <b>한 번에 등록</b>해요. 계정이 없는 사람도 선수 카드로 등록돼요.","<b>모임 안에서 표시 이름은 겹칠 수 없어요.</b> 같은 이름이 나오면 구분 이름(김민수B, 김민수(92), 별명)을 붙이도록 바로 물어요.","이 원칙 덕분에 '나는 누구?', 득점자 선택, 단톡방 결과 텍스트에서 헷갈리지 않아요."],try:"미리보기를 누르면 '김민수'가 두 번 나와 있어요. 구분 이름 추천을 눌러보세요."},
+ join:{t:"초대받은 멤버 합류",w:"초대 링크를 받은 사람",b:["초대 링크 → 카카오 로그인 → <b>나는 누구?</b> 순서예요. 승인 없이 바로 멤버가 돼요.","이미 다른 계정과 연결된 이름은 <b>연결됨</b>으로 막혀 있어서 잘못 고를 일이 없어요.","명단에 내가 없으면 '명단에 없어요'로 새 선수 카드를 만들어요."],try:"카카오 로그인을 누르고 이름을 골라보세요."},
+ home:{t:"모임 홈",w:"운영자 · 가입 멤버",b:["가장 최근 경기 옆에 <b>다음 경기 만들기</b>가 바로 보여요.","지난 경기 결과가 요약돼 있어요."],try:"<b>다음 경기 만들기</b>를 눌러보세요."},
+ setup:{t:"다음 경기 만들기",w:"가입 멤버 누구나",b:["<b>풋살/축구</b>에 따라 경기 인원, 포메이션, 경기장 그림, 시간 기본값이 바뀌어요.","축구는 <b>쿼터</b>와 <b>전반/후반</b> 중에서 골라요. 세 팀일 때는 순서대로 돌아가야 해서 쿼터만 쓸 수 있어요.","팀 색은 <b>서로 잘 구분되는 색으로 자동 지정</b>돼요. A·B·C 글자가 항상 함께 보여서 색약이어도 구분돼요."],try:"축구 → 2팀 → 전반/후반으로 바꿔보세요."},
+ attend:{t:"참석자 고르기",w:"가입 멤버 누구나",b:["'지난주 참석'은 이름이 아니라 <b>선수 카드</b>로 기록돼서 가입하지 않은 사람도 정확히 알 수 있어요.","붙여넣은 이름이 팀원과 같으면 <b>'팀원 ○○님인가요?'</b>라고 물어요. 자동으로 연결하지 않아요.","같은 이름의 팀원이 둘이면 <b>누구인지 고르게</b> 하고, 다른 사람이면 구분 이름을 붙여요."],try:"붙여넣기 탭에서 미리보기를 누르고 칩마다 답해보세요."},
+ draw:{t:"팀 추첨",w:"가입 멤버 누구나",b:["사다리 애니메이션이 끝나면 팀별 명단이 순서대로 떨어져요. 동작 줄이기 설정이 켜진 기기에서는 결과만 바로 보여줘요.","팀 표시는 <b>색 + 글자 배지</b>예요.","팀 인원 차이는 최대 1명이고, 경기 인원보다 많은 사람은 벤치로 표시해요."],try:"<b>다시 추첨</b>을 눌러보세요."},
+ edit:{t:"라인업 편집",w:"가입 멤버 누구나",b:["선수를 <b>드래그</b>해서 옮기고 <b>탭</b>하면 교체나 포지션 변경을 해요. 선수 원 모서리에 팀 글자가 있어요.","축구 9인 이상은 <b>한 팀씩 보기</b>가 기본이에요. 22명이 겹치지 않아요.","변경은 바로 저장되고, 참석자에게는 <b>게시</b>해야 보여요."],try:"선수를 끌어보고, 게시하기를 눌러보세요."},
+ share:{t:"게시 · 공유",w:"가입 멤버",b:["<b>보기 링크</b>는 단톡방용이에요. 로그인과 광고가 없고, 다시 게시하면 <b>같은 링크가 최신으로</b> 바뀌어요.","<b>초대 링크</b>는 수정 권한을 주는 링크라서 따로 분리했어요."],try:"<b>참석자 화면으로 보기</b>를 눌러보세요."},
+ viewer:{t:"보기 링크",w:"단톡방 참석자 누구나 · 로그인 없음",b:["처음 열면 <b>나는 누구?</b>를 한 번만 물어요. 고르면 내가 처음 뛰는 쿼터로 바로 이동해요.","누군가 게시하면 <b>새로고침하지 않아도 자동으로 반영</b>돼요. 무엇이 바뀌었는지 배너로 알려주고, 바뀐 쿼터를 강조해요.","내 위치는 흰 테두리와 '나' 라벨로 표시해서 팀 색과 헷갈리지 않아요."],try:"아래 버튼으로 다른 멤버가 순서를 바꿔 게시하는 상황을 재현해보세요.",sim:true},
+ order:{t:"대진 순서 바꾸기",w:"현장에 있는 가입 멤버 누구나",b:["왼쪽 <b>≡ 손잡이를 끌어서</b> 순서를 바꿔요. 라인업과 득점은 대진과 함께 움직여요.","세 팀이면 카드마다 <b>쉬는 팀</b>을 보여줘서, 늦는 팀이 쉬는 경기를 쉽게 찾을 수 있어요.","득점이 있는 쿼터를 옮길 때만 한 번 확인해요."],try:"3번째 카드를 맨 위로 끌어보고 게시해보세요."},
+ exclude:{t:"선수 제외 · 빈자리 채우기",w:"가입 멤버 누구나",b:["선수를 빼면 해당 쿼터를 보여주고 <b>빈자리를 누구로 채울지</b> 바로 물어요.","팀원 명단에서는 지워지지 않고, 기록된 득점도 그대로예요."],try:"아무 선수 옆의 <b>제외</b>를 눌러보세요."},
+ goal:{t:"득점 기록",w:"가입 멤버 누구나",b:["큰 버튼 두 개로 <b>한 손 입력</b>을 해요. 버튼에도 팀 글자가 있어요.","<b>누가 언제 기록했는지</b> 남고, 30초 안에 비슷한 기록이 들어오면 '중복일 수 있어요'를 붙여요.","연결이 끊겨도 기기에 보관했다가 다시 보내요."],try:"골을 넣어보고, <b>연결 끊김</b>을 켠 상태로도 넣어보세요."},
+ result:{t:"결과 공유 → 다음 경기",w:"가입 멤버",b:["쿼터별 점수, 팀 순위, 득점 순위를 자동으로 계산해요.","<b>단톡방용 텍스트</b>를 한 번에 복사해요.","<b>다음 경기 만들기</b>로 다음 주 준비가 바로 이어져요."],try:"<b>다음 경기 만들기</b>를 눌러보세요."},
+};
+function renderNotes(){
+  const n=NOTES[S.screen],i=ORDER.indexOf(S.screen);
+  document.getElementById("notes").innerHTML=`<div class="tag2">STEP ${i+1} / ${ORDER.length}</div><h3>${n.t}</h3><div class="who">사용자: ${n.w}</div><ul>${n.b.map(x=>`<li>${x}</li>`).join("")}</ul><div class="try">해볼 것 · ${n.try}</div>
+  ${n.sim?`<button class="sim" onclick="simRemotePublish()">▶ 다른 멤버가 1Q와 3Q 순서를 바꿔 게시했어요</button>`:""}
+  <div class="navbtns"><button onclick="step(-1)" ${i===0?"disabled":""}>← 이전</button><button onclick="step(1)" ${i===ORDER.length-1?"disabled":""}>다음 →</button></div>`;
+}
+function step(d){const i=ORDER.indexOf(S.screen)+d;if(i>=0&&i<ORDER.length)go(ORDER[i])}
+
+// ───────── 공통 ─────────
+const AV=`<svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4.2"/><path d="M3.5 21c.8-4.3 4.3-6.8 8.5-6.8s7.7 2.5 8.5 6.8z"/></svg>`;
+function av(sm){return `<div class="av ${sm?"sm":""}">${AV}</div>`}
+function hdr(t,back,right=""){return `<div class="hdr">${back?`<button class="back" onclick="go('${back}')">‹</button>`:""}<div class="t">${t}</div>${right}</div>`}
+function toast(m){const t=document.getElementById("toast");t.textContent=m;t.classList.add("on");clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove("on"),2000)}
+function openSheet(h){const s=document.getElementById("sheet");s.innerHTML=`<div class="grab"></div>`+h;s.classList.add("on");document.getElementById("dim").classList.add("on")}
+function closeSheet(){document.getElementById("sheet").classList.remove("on");document.getElementById("dim").classList.remove("on")}
+function col(k){return S.colors[k]}
+function txtOn(hex){const c=parseInt(hex.slice(1),16),r=c>>16,g=c>>8&255,b=c&255;return (0.299*r+0.587*g+0.114*b)>150?"#0b0f14":"#fff"}
+function tb(k,lg){return `<span class="tb ${lg?"lg":""}" style="background:${col(k)};color:${txtOn(col(k))}">${k}</span>`}
+function bibName(k){const b=BIBS.find(x=>x[1]===col(k));return b?b[0]:""}
+function teamOf(name){if(!S.teams)return null;for(const k in S.teams)if(S.teams[k].includes(name))return k;return null}
+function attendees(){return [...S.selected].filter(n=>!S.excluded.has(n))}
+function active(t){return S.teams[t].filter(n=>!S.excluded.has(n))}
+function saveBadge(){
+  if(S.offline&&S.pending)return `<span class="save err"><i></i>재시도 대기 ${S.pending}건</span>`;
+  if(S.saving==="ing")return `<span class="save ing"><i></i>저장 중…</span>`;
+  return `<span class="save"><i></i>${S.draft?"이 브라우저에 저장됨":"저장됨"}</span>`;
+}
+function touch(){S.unpub++;S.saving="ing";rerender();setTimeout(()=>{S.saving="ok";rerender()},600)}
+function kakaoSheet(title,desc,after){
+  window._afterLogin=after;
+  openSheet(`<h3>${title}</h3><div class="muted" style="margin-bottom:16px">${desc}</div>
+   <button class="btn kakao" onclick="closeSheet();setTimeout(window._afterLogin,200)">카카오로 계속하기</button>
+   <div class="muted" style="font-size:11px;text-align:center;margin-top:10px">닉네임과 프로필만 받아요</div>`);
+}
+
+// ───────── 종목 · 쿼터 ─────────
+const FORMATS={futsal:[4,5,6,7],soccer:[8,9,11]};
+function setSport(sp){
+  S.sport=sp;S.vshow=null;S.format=sp==="futsal"?5:11;S.period="quarter";S.qmin=sp==="futsal"?15:25;
+  if(S.teams){S.pos={}}rerender();
+}
+function setPeriod(p){if(p==="half"&&S.teamCount===3)return;S.period=p;S.qmin=p==="half"?40:25;rerender()}
+function setTeamCount(t){S.teamCount=t;if(t===3&&S.period==="half"){S.period="quarter";S.qmin=25}
+  if(S.teams&&Object.keys(S.teams).length!==t){S.teams=null}rerender()}
+function form(){return FORMS[S.sport][S.format]}
+function qLabel(i){
+  if(S.period!=="half")return `${i+1}Q`;
+  const g=Math.floor(i/2)+1,h=i%2?"후반":"전반";return S.quarters.length>2?`${g}경기 ${h}`:h;
+}
+function recommend(){
+  const avail=S.rental-S.brk,n=Math.floor(avail/S.qmin),q=S.qmin;
+  if(S.period==="half")return {n:Math.max(1,Math.min(n,2)),avail};
+  if(S.teamCount===2){const cap=q<=20?6:q<=30?4:2;return {n:Math.max(1,Math.min(n,cap)),avail}}
+  if(q<=20&&n>=6)return {n:6,avail};
+  if(n>=3)return {n:3,avail};
+  return {n:Math.max(1,n),avail,uneven:true};
+}
+function pairs(){return S.teamCount===2?[["A","B"]]:[["A","B"],["B","C"],["A","C"]]}
+function buildQuarters(n){S.quarters=[];for(let i=0;i<n;i++){const [h,a]=pairs()[i%pairs().length];S.quarters.push({id:qidSeq++,h,a,draw:false})}S.cur=0}
+function syncQuarters(){
+  const r=recommend(),key=[r.n,S.teamCount,S.period].join();
+  if(!S.quarters.length||S._recoKey!==key){buildQuarters(r.n);S._recoKey=key}
+  return r;
+}
+function playCount(){const c={A:0,B:0,C:0};S.quarters.forEach(q=>{c[q.h]++;c[q.a]++});return c}
+
+// ───────── 추첨 · 좌표 ─────────
+function doDraw(){
+  const arr=attendees();
+  for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]]}
+  const keys=S.teamCount===3?["A","B","C"]:["A","B"];S.teams={};keys.forEach(k=>S.teams[k]=[]);
+  const gks=arr.filter(n=>POS_OF[n]==="GK"),rest=arr.filter(n=>POS_OF[n]!=="GK");
+  let i=0;[...gks,...rest].forEach(n=>{S.teams[keys[i%keys.length]].push(n);i++});
+  S.pos={};S.goals=[];S.seeded=false;S.unpub=0;S.published=false;
+}
+// 좌표는 팀 기준 (x: 좌우 %, d: 자기 골문 0 → 하프라인 1) 으로 저장해 전체/한 팀 보기에서 같이 쓴다
+function slot(qid,t,name){
+  const key=qid+"-"+name;if(S.pos[key])return S.pos[key];
+  const idx=active(t).indexOf(name),f=form()[1];
+  if(idx<0||idx>=f.length)return null;
+  const [p,x,d]=f[idx];return {x,d,p};
+}
+function toY(d,top,single){if(single)return 94-d*86;const yb=95-d*45;return top?100-yb:yb}
+function fromY(y,top,single){const v=single?(94-y)/86:((top?100-y:y)>0?(95-(top?100-y:y))/45:0);return Math.max(-.02,Math.min(single?1.02:1.05,v))}
+function bigFormat(){return S.format>=9}
+
+// ───────── 붙여넣기 해석 (동명이인) ─────────
+function baseName(n){return n.replace(/\(.*\)$/,"").replace(/[A-Z]$/,"").trim()}
+function parseNames(raw,ctx){
+  // 로그인 없이 작성할 때는 저장된 팀원 명단이 없으므로 대조하지 않는다
+  const pool=(ctx==="roster"||S.draft)?[]:MEMBERS;
+  return raw.split(/[,\n]/).map(s=>s.trim()).filter(Boolean).map(n=>{
+    const cands=pool.filter(m=>m===n||baseName(m)===n);
+    return {raw:n,name:n,cands,choice:cands.length?null:"new"};
+  });
+}
+function takenNames(list,self){
+  const used=new Set(MEMBERS.filter(()=>true));
+  list.forEach(it=>{if(it!==self&&it.choice==="new")used.add(it.name)});
+  return used;
+}
+function conflict(list,it,ctx){
+  if(it.choice!=="new")return false;
+  const others=list.filter(x=>x!==it&&x.choice==="new").map(x=>x.name);
+  const firstIdx=list.findIndex(x=>x.choice==="new"&&x.name===it.name);
+  const dupInPaste=others.includes(it.name)&&list.indexOf(it)!==firstIdx;
+  const dupMember=ctx!=="roster"&&!S.draft&&MEMBERS.includes(it.name);
+  return dupInPaste||dupMember;
+}
+function suggest(list,it){const b=baseName(it.name);for(const s of ["B","C","D"]){const c=b+s;if(!MEMBERS.includes(c)&&!list.some(x=>x!==it&&x.name===c))return c}return b+"2"}
+function pasteUI(list,ctx,applyFn){
+  if(!list.length)return"";
+  const unresolved=list.some(it=>it.choice===null||conflict(list,it,ctx));
+  return `<div class="lbl">적용 전에 확인하세요</div>${list.map((it,i)=>{
+    const P=`${ctx}Item(${i},`;
+    if(it.choice===null){
+      const one=it.cands.length===1;
+      return `<div class="pi warn"><div class="top">${av(1)}${it.raw}</div>
+       <div class="q">${one?`팀원 <b style="color:var(--text)">${it.cands[0]}</b>님인가요?`:`같은 이름의 팀원이 ${it.cands.length}명 있어요. 누구인가요?`}</div>
+       <div class="acts">${it.cands.map(c=>`<button class="pri" onclick="${P}'member','${c}')">${one?"맞아요":c}</button>`).join("")}<button onclick="${P}'new')">다른 사람이에요</button></div></div>`;
+    }
+    if(it.choice==="member")return `<div class="pi"><div class="top">${av(1)}${it.name}<span class="chip lime">팀원</span><span class="sp"></span><button class="chip" onclick="${P}'undo')">취소</button></div></div>`;
+    const bad=conflict(list,it,ctx);
+    return `<div class="pi ${bad?"bad":""}"><div class="top">${av(1)}<input value="${it.name}" onchange="${P}'rename',this.value)"><span class="chip">${ctx==="roster"?"새 팀원":"임시 선수"}</span><span class="sp"></span><button class="chip" onclick="${P}'remove')">빼기</button></div>
+     ${bad?`<div class="err">이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.</div><div class="acts" style="margin-top:6px"><button class="pri" onclick="${P}'rename','${suggest(list,it)}')">${suggest(list,it)}</button><button onclick="${P}'rename','${baseName(it.name)}(${92+i%5})')">${baseName(it.name)}(${92+i%5})</button></div>`:""}</div>`;
+  }).join("")}
+  <button class="btn ${unresolved?"sec":"pri"}" style="margin-top:12px;height:48px;font-size:15px" ${unresolved?"disabled":""} onclick="${applyFn}()">${unresolved?"모든 이름을 확인해주세요":`${list.length}명 ${ctx==="roster"?"팀원으로 저장":"추가"}`}</button>`;
+}
+function itemAct(list,i,act,v){
+  const it=list[i];
+  if(act==="member"){it.choice="member";it.name=v}
+  else if(act==="new"){it.choice="new";it.name=it.raw}
+  else if(act==="undo"){it.choice=null;it.name=it.raw}
+  else if(act==="rename"){it.name=v.trim()||it.name}
+  else if(act==="remove"){list.splice(i,1)}
+  rerender();
+}
+function attendItem(i,a,v){itemAct(S.paste,i,a,v)}
+function rosterItem(i,a,v){itemAct(S.roster,i,a,v)}
+
+// ───────── 화면 ─────────
+const SCREENS={};
+SCREENS.landing=()=>`<div class="hero">
+  <div class="logo">로테</div>
+  <div class="tag">오늘 라인업,<br>단톡방 링크 하나로.</div>
+  <div class="muted" style="font-size:14px;line-height:1.6">참석자 고르기부터 팀 추첨, 쿼터별 배치, 현장 순서 변경, 득점 기록까지.<br>보는 사람은 로그인 없이 내 팀과 출전 쿼터를 확인해요.</div>
+  <div class="art"><svg width="220" height="170" viewBox="0 0 220 170"><rect x="10" y="5" width="200" height="160" rx="14" fill="#11261a" stroke="rgba(255,255,255,.15)"/><line x1="10" y1="85" x2="210" y2="85" stroke="rgba(255,255,255,.15)"/><circle cx="110" cy="85" r="22" fill="none" stroke="rgba(255,255,255,.15)"/>
+   ${[[60,40],[160,40],[110,62]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="10" fill="#ff8a3d"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="10" font-weight="900" fill="#0b0f14">A</text>`).join("")}
+   ${[[60,130],[160,130],[110,108]].map(([x,y])=>`<circle cx="${x}" cy="${y}" r="10" fill="#4cc3ff"/><text x="${x}" y="${y+4}" text-anchor="middle" font-size="10" font-weight="900" fill="#0b0f14">B</text>`).join("")}
+   <circle cx="110" cy="108" r="14" fill="none" stroke="#fff" stroke-width="2.5"/></svg></div>
+  <button class="btn kakao" onclick="kakaoSheet('카카오로 시작하기','모임을 만들면 팀원 명단과 경기 기록이 저장되고, 다음 주에 그대로 불러올 수 있어요.',()=>{S.draft=false;go('create')})">카카오로 시작하기</button>
+  <button class="btn sec" style="margin-top:8px" onclick="startDraft()">로그인 없이 라인업 짜보기</button>
+  <div class="muted" style="text-align:center;font-size:12px;margin-top:14px">초대 링크를 받으셨나요? <button style="color:var(--lime);font-weight:700;font-size:12px" onclick="go('join')">초대 링크로 들어가기</button></div>
+ </div>`;
+function startDraft(){
+  S.draft=true;S.selected=new Set();S.tab="paste";
+  S.pasteRaw="김민수, 이준호, 박서진, 최도윤, 정우성, 한지훈, 오세훈, 윤태오, 강하늘, 임재민, 서동현, 조현우";
+  S.teams=null;S.quarters=[];S.teamCount=2;go("setup");
+}
+SCREENS.create=()=>`${hdr("모임 만들기","landing")}
+ <div class="pad">
+  <h2 class="big">어떤 모임인가요?</h2><div class="muted">만든 사람이 운영자가 돼요. 나중에 바꿀 수 있어요.</div>
+  <div class="lbl">모임 이름</div><div class="field"><input value="FC 수요일"></div>
+  <div class="lbl">주로 하는 종목</div>
+  <div class="seg">${[["futsal","풋살"],["soccer","축구"]].map(([k,l])=>`<button class="${S.sport===k?"on":""}" onclick="setSport('${k}')">${l}</button>`).join("")}</div>
+  <div class="muted" style="font-size:12px;margin-top:6px">경기마다 바꿀 수 있어요.</div>
+  <div class="lbl">평소 구장</div><div class="field"><input value="${S.sport==="futsal"?"상암 풋살장 B구장":"난지 천연잔디 축구장"}"></div>
+ </div>
+ <div class="cta"><button class="btn pri" onclick="go('roster')">다음 · 팀원 등록</button></div>`;
+SCREENS.roster=()=>`${hdr("팀원 등록","create",`<button class="r" onclick="go('home')">나중에</button>`)}
+ <div class="pad">
+  <h2 class="big">팀원을 한 번에 등록해요</h2><div class="muted">단톡방 명단을 붙여넣으세요. 계정이 없어도 팀원으로 등록돼요.</div>
+  <textarea id="rosterTa" style="margin-top:14px">${S.rosterRaw}</textarea>
+  <button class="btn sec sm" style="margin-top:8px" onclick="S.rosterRaw=document.getElementById('rosterTa').value;S.roster=parseNames(S.rosterRaw,'roster');rerender()">미리보기</button>
+  ${pasteUI(S.roster,"roster","applyRoster")}
+ </div>`;
+function applyRoster(){toast(`${S.roster.length}명을 팀원으로 저장했어요`);S.roster=[];go("home")}
+SCREENS.join=()=>{
+  if(S.joinStep===0)return `${hdr("FC 수요일 초대","landing")}
+ <div class="pad" style="padding-top:40px;text-align:center">
+  <div class="av" style="width:72px;height:72px;margin:0 auto">${AV}</div>
+  <h2 class="big" style="margin-top:16px">FC 수요일에<br>초대받았어요</h2>
+  <div class="muted">가입하면 라인업 수정, 대진 변경, 득점 기록을 함께 할 수 있어요.</div>
+ </div>
+ <div class="cta"><button class="btn kakao" onclick="kakaoSheet('카카오 로그인','로그인하면 바로 모임 멤버가 돼요.',()=>{S.joinStep=1;rerender()})">카카오로 참여하기</button></div>`;
+  return `${hdr("나는 누구인가요?","landing")}
+ <div class="pad">
+  <div class="muted" style="margin-bottom:6px">팀원 명단에서 나를 골라주세요. 내 출전 쿼터와 득점 기록이 연결돼요.</div>
+  <div class="grid3">${MEMBERS.map(n=>LINKED.has(n)?`<button class="gbtn" disabled>${n}<small>연결됨</small></button>`:`<button class="gbtn" onclick="joinAs('${n}')">${n}</button>`).join("")}</div>
+  <button class="btn sec" style="margin-top:14px;height:46px;font-size:14px" onclick="toast('새 선수 카드를 만들어요 · 이름이 겹치면 구분 이름을 붙여요')">명단에 없어요</button>
+ </div>`;
+};
+function joinAs(n){S.joinStep=0;toast(`${n}님으로 FC 수요일에 합류했어요`);go("home")}
+SCREENS.home=()=>`
+ <div class="pad">
+  <div class="row" style="margin:10px 0 18px"><div><div class="muted">${S.sport==="futsal"?"풋살":"축구"} 모임 · 운영자</div><h2 class="big" style="margin:2px 0 0">FC 수요일</h2></div><div class="sp"></div>${av()}</div>
+  <div class="card">
+   <div class="row"><span class="chip">지난 경기</span><span class="sp"></span><span class="muted">12월 6일 (토)</span></div>
+   <div style="font-size:17px;font-weight:800;margin:12px 0 4px">상암 풋살장 B구장</div>
+   <div class="muted">풋살 5대5 · 3팀 · 6쿼터 · 18명</div>
+   <div class="row" style="gap:8px;margin:14px 0 16px">
+     <div style="flex:1;background:var(--card2);border-radius:12px;padding:10px;text-align:center"><div class="muted" style="font-size:11px">1위</div><div style="font-weight:800;margin-top:4px" class="row" style="justify-content:center">${tb("B")} 3승 1무</div></div>
+     <div style="flex:1;background:var(--card2);border-radius:12px;padding:10px;text-align:center"><div class="muted" style="font-size:11px">득점왕</div><div style="font-weight:800;margin-top:4px">서동현 4골</div></div>
+   </div>
+   <button class="btn pri" onclick="S.draft=false;go('setup')">＋ 다음 경기 만들기</button>
+  </div>
+  <div class="lbl">우리 모임</div>
+  <div class="card list" style="padding:4px 14px">
+   <div class="it" onclick="go('roster')" style="cursor:pointer">${av(1)}<div style="flex:1"><div class="nm">멤버 관리</div><div class="ds">팀원 ${MEMBERS.length}명 · 가입 멤버 4명</div></div><span class="muted">›</span></div>
+   <div class="it">${av(1)}<div style="flex:1"><div class="nm">지난 경기 기록</div><div class="ds">12경기 · 득점 순위</div></div><span class="muted">›</span></div>
+   <div class="it" onclick="toast('초대 링크를 복사했어요')" style="cursor:pointer">${av(1)}<div style="flex:1"><div class="nm">초대 링크</div><div class="ds">수정 권한을 함께 줄 사람에게만</div></div><span class="muted">복사</span></div>
+  </div>
+ </div>`;
+
+SCREENS.setup=()=>{
+  const r=syncQuarters(),pc=playCount(),keys=S.teamCount===3?["A","B","C"]:["A","B"];
+  const unit=S.period==="half"?"하프":"쿼터";
+  return `${hdr("다음 경기 만들기",S.draft?"landing":"home")}
+ <div class="pad">
+  ${S.draft?`<span class="chip">로그인 없이 작성 중 · 이 브라우저에 저장돼요</span>`:`<span class="chip lime">✓ 지난 경기 설정을 가져왔어요</span>`}
+  <div class="lbl">날짜 · 장소</div>
+  <div class="field"><span>12월 13일 (토) 19:00</span><span class="sp"></span><small>변경</small></div>
+  <div class="field" style="margin-top:8px"><span>${S.sport==="futsal"?"상암 풋살장 B구장":"난지 천연잔디 축구장"}</span><span class="sp"></span><small>변경</small></div>
+  <div class="lbl">종목</div>
+  <div class="seg">${[["futsal","풋살"],["soccer","축구"]].map(([k,l])=>`<button class="${S.sport===k?"on":""}" onclick="setSport('${k}')">${l}</button>`).join("")}</div>
+  <div class="lbl">경기 인원</div>
+  <div class="seg">${FORMATS[S.sport].map(f=>`<button class="${S.format===f?"on":""}" onclick="S.format=${f};S.pos={};S.vshow=null;rerender()">${f}대${f}</button>`).join("")}</div>
+  <div class="lbl">팀 수</div>
+  <div class="seg">${[2,3].map(t=>`<button class="${S.teamCount===t?"on":""}" onclick="setTeamCount(${t})">${t}팀${t===3?" · 한 팀 휴식":""}</button>`).join("")}</div>
+  ${S.sport==="soccer"?`<div class="lbl">진행 방식</div>
+  <div class="seg"><button class="${S.period==="quarter"?"on":""}" onclick="setPeriod('quarter')">쿼터</button><button class="${S.period==="half"?"on":""}" ${S.teamCount===3?"disabled":""} onclick="setPeriod('half')">전반 / 후반</button></div>
+  ${S.teamCount===3?`<div class="muted" style="font-size:12px;margin-top:6px">세 팀은 번갈아 쉬어야 해서 쿼터로 진행해요.</div>`:""}`:""}
+  <div class="lbl">시간</div>
+  <div class="card" style="padding:6px 14px">
+   ${[[unit+"당","qmin",5,"분"],["대관 시간","rental",10,"분"],["휴식·정리","brk",5,"분"]].map(([l,k,s,u])=>`
+   <div class="row" style="padding:8px 0;${k!=="brk"?"border-bottom:1px solid var(--line)":""}"><span style="font-size:15px">${l}</span><span class="sp"></span>
+    <div class="stepper"><button onclick="S.${k}=Math.max(${s},S.${k}-${s});rerender()">−</button><b>${S[k]}${u}</b><button onclick="S.${k}+=${s};rerender()">+</button></div></div>`).join("")}
+  </div>
+  <div class="reco">
+   <div class="k">추천</div>
+   <div class="v">${S.period==="half"?(r.n===2?`전반 · 후반 ${S.qmin}분씩`:`${S.qmin}분 한 번`):`${r.n}쿼터 · ${S.qmin}분씩`}</div>
+   <div class="muted">실제 쓸 수 있는 시간 ${r.avail}분 중 ${r.n*S.qmin}분 사용</div>
+   <div class="row" style="font-size:13px;margin-top:10px;gap:12px">팀별 출전 ${keys.map(k=>`<span class="row" style="gap:5px">${tb(k)} ${pc[k]}번</span>`).join("")}</div>
+   ${r.uneven?`<div style="color:var(--warn);font-size:12px;margin-top:6px">⚠ 한 사이클(3쿼터)이 안 들어가서 팀별 출전 횟수가 달라요</div>`:""}
+  </div>
+ </div>
+ <div class="cta"><button class="btn pri" onclick="go('attend')">참석자 고르기</button></div>`;
+};
+
+SCREENS.attend=()=>{
+  const cnt=S.selected.size,tc=S.teamCount,per=Math.floor(cnt/tc),extra=cnt%tc;
+  const loadTab=S.draft?`<div class="card" style="text-align:center;padding:26px 16px"><div style="font-weight:800">로그인하면 팀원 명단을 불러올 수 있어요</div><div class="muted" style="margin-top:6px">지금은 붙여넣기로 시작해요</div></div>`:`
+   <div class="row" style="margin-bottom:4px"><span class="muted">팀원 명단 · 다음 경기에도 그대로</span><span class="sp"></span><button class="chip" onclick="S.selected=new Set(LAST);rerender()">지난 참석자로</button></div>
+   <div class="list">${MEMBERS.map(n=>`
+    <div class="it" onclick="toggleSel('${n}')" style="cursor:pointer">${av()}<div style="flex:1"><div class="nm">${n}${TEMP.has(n)?` <span class="chip">임시</span>`:""}</div><div class="ds">${POS_OF[n]||"필드"}${LAST.has(n)?" · 지난주 참석":""}</div></div><div class="ck ${S.selected.has(n)?"on":""}">${S.selected.has(n)?"✓":""}</div></div>`).join("")}
+   </div>`;
+  const pasteTab=`
+   <div class="muted" style="margin-bottom:8px">단톡방 투표 결과를 그대로 붙여넣으세요. 쉼표나 줄바꿈으로 나눠요.</div>
+   <textarea id="pasteTa" placeholder="예) 김민수, 이준호">${S.pasteRaw}</textarea>
+   <button class="btn sec sm" style="margin-top:8px" onclick="S.pasteRaw=document.getElementById('pasteTa').value;S.paste=parseNames(S.pasteRaw,'attend');rerender()">미리보기</button>
+   ${pasteUI(S.paste,"attend","applyPaste")}`;
+  const ok=cnt>=tc*2;
+  return `${hdr("참석자","setup",`<span class="r">12/13 (토)</span>`)}
+ <div class="pad">
+  <div class="tabs2"><button class="${S.tab==="load"?"on":""}" onclick="S.tab='load';rerender()">명단 불러오기</button><button class="${S.tab==="paste"?"on":""}" onclick="S.tab='paste';rerender()">붙여넣기</button></div>
+  ${S.tab==="load"?loadTab:pasteTab}
+ </div>
+ <div class="cta">
+  <div class="muted" style="text-align:center;margin-bottom:8px"><b style="color:var(--text)">${cnt}명</b>${cnt?` · ${tc}팀이면 팀당 ${per}${extra?`~${per+1}`:""}명${per>S.format?` · 벤치 ${per-S.format}명`:""}${per<S.format?` · <span style="color:var(--warn)">${S.format}대${S.format}에 ${S.format-per}명 부족</span>`:""}`:""}</div>
+  <button class="btn pri" ${ok?"":"disabled"} onclick="S.teams=null;go('draw')">팀 추첨하기</button>
+ </div>`;
+};
+function toggleSel(n){S.selected.has(n)?S.selected.delete(n):S.selected.add(n);rerender()}
+function applyPaste(){
+  let added=0;
+  S.paste.forEach(it=>{if(it.choice==="new"&&!MEMBERS.includes(it.name)){MEMBERS.push(it.name);TEMP.add(it.name)}S.selected.add(it.name);added++});
+  toast(`${added}명을 참석자로 추가했어요`);S.paste=[];S.pasteRaw="";if(!S.draft)S.tab="load";rerender();
+}
+
+SCREENS.draw=()=>{
+  if(!S.teams||S._redraw){doDraw();S._redraw=false;S._anim=true}
+  const keys=Object.keys(S.teams),anim=S._anim;S._anim=false;
+  const w=300,cols=keys.length,xs=keys.map((_,i)=>30+i*(w-60)/(cols-1));
+  const st=anim?"":"animation:none;stroke-dashoffset:0";
+  let paths="";keys.forEach((k,i)=>{paths+=`<path d="M${xs[i]} 6 L${xs[i]} 120" stroke="${col(k)}" style="animation-delay:${i*.1}s;${st}"/>`});
+  for(let r=0;r<5;r++){const i=r%(cols-1),y=20+r*20;paths+=`<path d="M${xs[i]} ${y} L${xs[i+1]} ${y}" stroke="#3a4555" style="animation-delay:${.3+r*.12}s;${st}"/>`}
+  return `${hdr("팀 추첨","attend")}
+ <div class="pad">
+  <div class="ladder"><svg width="${w}" height="126">${paths}</svg></div>
+  <div class="teams">${keys.map((k,ti)=>`
+   <div class="tcard"><div class="th">${tb(k,1)}${k}팀<span class="sp"></span><span class="muted" style="font-weight:600">${S.teams[k].length}명</span></div>
+   <div class="tnames">${S.teams[k].map((n,i)=>`<span class="tn" style="animation-delay:${anim?1.4+ti*.15+i*.07:0}s;${anim?"":"opacity:1;transform:none;animation:none"}">${n}</span>`).join("")}</div></div>`).join("")}
+  </div>
+  <div class="muted" style="text-align:center;margin-top:12px">이름 두 개를 차례로 누르면 서로 바꿀 수 있어요</div>
+ </div>
+ <div class="cta" style="display:flex;gap:8px"><button class="btn sec" style="width:40%" onclick="S._redraw=true;rerender()">↻ 다시 추첨</button><button class="btn pri" onclick="go('edit')">라인업 짜기</button></div>`;
+};
+
+function pitchHTML(qi,opts={}){
+  const q=S.quarters[qi];if(!q)return"";
+  const single=opts.show&&opts.show!=="all";
+  const sides=single?[[opts.show,false]]:[[q.h,true],[q.a,false]];
+  const small=!single&&bigFormat();
+  const toks=[],benches=[];
+  sides.forEach(([t,top])=>{
+    active(t).forEach(n=>{
+      const p=slot(q.id,t,n);
+      if(!p){benches.push([t,n]);return}
+      const isMe=opts.me&&n===opts.me;
+      toks.push(`<div class="tok ${small?"small":""} ${isMe?"me":""}" data-n="${n}" data-t="${t}" data-top="${top}" data-single="${single}" style="left:${p.x}%;top:${toY(p.d,top,single)}%"><i style="background:${col(t)};color:${txtOn(col(t))}">${p.p||""}<em>${t}</em></i><span>${isMe?"나 · ":""}${n}</span></div>`);
+    });
+  });
+  const marks=single?`<div class="ln cc"></div><div class="ln bxB"></div>${S.sport==="soccer"?`<div class="ln gaB"></div>`:""}`
+    :`<div class="ln mid"></div><div class="ln cc"></div><div class="ln bxT"></div><div class="ln bxB"></div>${S.sport==="soccer"?`<div class="ln gaT"></div><div class="ln gaB"></div>`:""}`;
+  return `<div class="pitch ${S.sport} ${single?"half":""}" id="pitch">${marks}${toks.join("")}</div>
+  ${benches.length?`<div class="bench">벤치 ${benches.map(([t,n])=>`<span class="chip">${tb(t)}${n}</span>`).join("")}</div>`:""}`;
+}
+function viewSeg(q,isViewer){
+  if(!bigFormat())return"";
+  const cur=S.vshow||"all";
+  const opts=[[q.h,`${q.h}팀만`],[q.a,`${q.a}팀만`],["all","전체"]];
+  return `<div class="seg sm" style="margin-bottom:8px">${opts.map(([k,l])=>`<button class="${cur===k?"on":""}" onclick="S.vshow='${k}';rerender()">${k!=="all"?tb(k)+" ":""}${l}</button>`).join("")}</div>`;
+}
+function qbar(onclick,opts={}){
+  return `<div class="qbar">${S.quarters.map((q,i)=>{
+    const sc=scoreOf(q.id),rec=sc.A+sc.B+sc.C>0||q.draw;
+    return `<button class="qb ${i===S.cur?"on":""} ${S.flash.has(q.id)?"flash":""}" onclick="${onclick}(${i})">${qLabel(i)}<small>${tb(q.h)}${tb(q.a)}</small>${opts.score&&rec?`<div style="font-size:10px;margin-top:3px">${sc[q.h]}:${sc[q.a]}</div>`:""}</button>`}).join("")}
+   ${opts.add?`<button class="qb add" onclick="addQuarter()">＋<small style="color:var(--lime)">추가</small></button>`:""}</div>`;
+}
+function addQuarter(){const [h,a]=pairs()[S.quarters.length%pairs().length];S.quarters.push({id:qidSeq++,h,a,draw:false});S.cur=S.quarters.length-1;touch();toast(`${qLabel(S.cur)}을 추가했어요`)}
+function defaultShow(q){if(!bigFormat())return "all";if(S.vshow&&(S.vshow==="all"||S.vshow===q.h||S.vshow===q.a))return S.vshow;return q.h}
+SCREENS.edit=()=>{
+  const q=S.quarters[S.cur];if(bigFormat())S.vshow=defaultShow(q);
+  return `${hdr("라인업","draw",saveBadge())}
+ <div class="pad" style="padding-bottom:140px">
+  ${qbar("selQ",{add:true})}
+  <div class="mbar"><span class="row" style="gap:6px">${tb(q.h)}${q.h}팀</span><span class="muted" style="font-weight:600">${qLabel(S.cur)} · ${S.qmin}분</span><span class="row" style="gap:6px">${q.a}팀${tb(q.a)}</span></div>
+  ${viewSeg(q)}
+  ${pitchHTML(S.cur,{show:bigFormat()?S.vshow:"all"})}
+  <div class="row" style="gap:8px;margin-top:10px">
+   <button class="btn sec sm" style="flex:1" onclick="copyPrev()">⧉ 이전 배치 복사</button>
+   <button class="btn sec sm" style="flex:1" onclick="go('order')">⇅ 대진 순서</button>
+  </div>
+ </div>
+ <div class="pubbar">${S.unpub?`<div class="msg">게시 안 된 변경 <b>${S.unpub}개</b><div class="muted" style="font-size:11px">참석자에게는 아직 이전 라인업이 보여요</div></div><button class="btn pri sm" onclick="publish()">게시하기</button>`:
+   S.published?`<div class="msg">✓ 최신 라인업이 게시됐어요</div><button class="btn sec sm" onclick="go('share')">공유</button>`:`<div class="msg">라인업을 다 짰으면 게시하세요</div><button class="btn pri sm" onclick="publish()">게시하기</button>`}</div>`;
+};
+function selQ(i){S.cur=i;if(bigFormat()&&S.screen==="edit")S.vshow=null;rerender()}
+function copyPrev(){
+  const q=S.quarters[S.cur];let done=false;
+  for(const t of [q.h,q.a])for(let i=S.cur-1;i>=0;i--){const p=S.quarters[i];if(p.h===t||p.a===t){S.teams[t].forEach(n=>{const s=slot(p.id,t,n);if(s)S.pos[q.id+"-"+n]={...s}});done=true;break}}
+  if(!done){toast("복사할 이전 배치가 없어요");return}
+  touch();toast("이전 배치를 복사했어요");
+}
+function publish(){
+  if(S.draft){kakaoSheet("게시하려면 로그인이 필요해요","지금 명단으로 모임을 만들고 라인업을 게시해요. 다음 주에 그대로 불러올 수 있어요.",()=>{S.draft=false;toast("모임을 만들고 게시했어요");doPublish()});return}
+  doPublish();
+}
+function doPublish(){S.unpub=0;S.published=true;rerender();toast("게시했어요 · 같은 링크에 바로 반영돼요");setTimeout(()=>go("share"),700)}
+
+function bindPitch(editable){
+  const pitch=document.getElementById("pitch");if(!pitch)return;
+  pitch.querySelectorAll(".tok").forEach(el=>{
+    el.onpointerdown=e=>{
+      const r=pitch.getBoundingClientRect(),sx=e.clientX,sy=e.clientY;let moved=false;
+      el.setPointerCapture(e.pointerId);
+      el.onpointermove=ev=>{
+        if(!editable)return;
+        if(Math.hypot(ev.clientX-sx,ev.clientY-sy)>5){moved=true;el.classList.add("drag")}
+        if(!moved)return;
+        const x=Math.min(96,Math.max(4,(ev.clientX-r.left)/r.width*100)),y=Math.min(97,Math.max(3,(ev.clientY-r.top)/r.height*100));
+        el.style.left=x+"%";el.style.top=y+"%";el._xy={x,y};
+      };
+      el.onpointerup=()=>{
+        el.onpointermove=null;el.classList.remove("drag");
+        const n=el.dataset.n,t=el.dataset.t,q=S.quarters[S.cur];
+        if(moved&&el._xy){const old=slot(q.id,t,n);S.pos[q.id+"-"+n]={x:el._xy.x,d:fromY(el._xy.y,el.dataset.top==="true",el.dataset.single==="true"),p:old&&old.p};touch()}
+        else if(editable)playerSheet(n,t);
+      };
+    };
+  });
+}
+function playerSheet(n,t){
+  openSheet(`<div class="row">${av()}<div><h3>${n}</h3><div class="muted row" style="gap:6px">${tb(t)} ${t}팀 · ${qLabel(S.cur)}</div></div></div>
+  <button class="opt" onclick="swapSheet('${n}','${t}')"><span class="ic">⇄</span><div>선수 교체<small>같은 팀 선수나 벤치와 자리를 바꿔요</small></div></button>
+  <button class="opt" onclick="posSheet('${n}','${t}')"><span class="ic">◎</span><div>이 ${S.period==="half"?"하프":"쿼터"} 포지션 변경<small>프로필의 주 포지션은 그대로예요</small></div></button>
+  <button class="opt" onclick="closeSheet();go('exclude')"><span class="ic" style="color:var(--danger)">−</span><div>이번 경기에서 제외<small>팀원 명단에는 남아요</small></div></button>`);
+}
+function swapSheet(n,t){
+  const others=active(t).filter(x=>x!==n);
+  openSheet(`<h3>${n} ↔ 누구와 바꿀까요?</h3><div class="muted">${qLabel(S.cur)} 자리만 바뀌어요</div><div class="grid3">${others.map(o=>`<button class="gbtn" onclick="doSwap('${n}','${o}','${t}')">${o}${slot(S.quarters[S.cur].id,t,o)?"":"<small>벤치</small>"}</button>`).join("")}</div>`);
+}
+function doSwap(a,b,t){
+  const q=S.quarters[S.cur],pa=slot(q.id,t,a),pb=slot(q.id,t,b);
+  if(pa&&pb){S.pos[q.id+"-"+a]={...pb};S.pos[q.id+"-"+b]={...pa}}
+  else{const L=S.teams[t],ia=L.indexOf(a),ib=L.indexOf(b);[L[ia],L[ib]]=[L[ib],L[ia]];if(pa){S.pos[q.id+"-"+b]={...pa};delete S.pos[q.id+"-"+a]}}
+  closeSheet();touch();toast(`${a} ↔ ${b}`);
+}
+function posSheet(n,t){
+  const ps=S.sport==="futsal"?["GK","DF","MF","FW","피보","아라"]:["GK","CB","LB","RB","DM","CM","AM","LW","RW","ST"];
+  openSheet(`<h3>${n} · ${qLabel(S.cur)} 포지션</h3><div class="grid3">${ps.map(p=>`<button class="gbtn" onclick="setPos('${n}','${t}','${p}')">${p}</button>`).join("")}</div>`);
+}
+function setPos(n,t,p){const q=S.quarters[S.cur],s=slot(q.id,t,n);S.pos[q.id+"-"+n]={...s,p};closeSheet();touch();toast(`${n} · 이번만 ${p}`)}
+
+SCREENS.share=()=>`${hdr("게시 · 공유","edit")}
+ <div class="pad">
+  <h2 class="big">라인업을 게시했어요</h2>
+  <div class="muted">다시 고치고 게시해도 링크는 그대로예요. 이미 보고 있는 사람 화면도 자동으로 바뀌어요.</div>
+  <div class="lbl">보기 링크 · 단톡방에 올리기</div>
+  <div class="card">
+   <div class="row"><div style="flex:1;font-size:14px;font-family:ui-monospace,monospace;color:var(--lime)">rote.app/s/8fK2qX</div><span class="chip">누구나 · 로그인 없음</span></div>
+   <div class="row" style="gap:8px;margin-top:12px"><button class="btn sec sm" style="flex:1" onclick="toast('링크를 복사했어요')">링크 복사</button><button class="btn kakao sm" style="flex:1" onclick="toast('카카오톡 공유 창이 열려요')">카카오톡 공유</button></div>
+   <div class="kakaoBg"><div class="kbub"><div class="img">로테 · FC 수요일</div><div class="tx"><b>12/13 (토) 19:00 라인업</b>${S.sport==="futsal"?"풋살":"축구"} ${S.format}대${S.format} · ${S.teamCount}팀<br><span>rote.app</span></div></div></div>
+  </div>
+  <div class="lbl">초대 링크 · 수정 권한 주기</div>
+  <div class="card"><div style="font-size:14px">이 링크로 가입하면 라인업 수정, 대진 변경, 득점 기록을 할 수 있어요. 운영을 도와줄 사람에게만 보내세요.</div>
+   <button class="btn sec sm" style="width:100%;margin-top:12px" onclick="toast('초대 링크를 복사했어요')">초대 링크 복사</button></div>
+ </div>
+ <div class="cta"><button class="btn pri" onclick="S.me=null;go('viewer')">참석자 화면으로 보기 →</button></div>`;
+
+SCREENS.viewer=()=>{
+  if(!S.me&&!S._askedWho){S._askedWho=true;setTimeout(whoSheet,250)}
+  const me=S.me,t=me&&teamOf(me);
+  let mecard="";
+  if(me&&t){
+    const plays=S.quarters.map(q=>q.h===t||q.a===t),nextI=plays.indexOf(true);
+    mecard=`<div class="mecard"><div class="who">${me}님은</div><div class="team">${tb(t,1)}${t}팀 <span style="font-size:15px;color:var(--sub);font-weight:700">${plays.filter(Boolean).length}번 출전</span></div>
+     <div class="qs">${S.quarters.map((q,i)=>{const opp=q.h===t?q.a:q.h;return plays[i]?`<div class="q ${i===nextI?"next":""}" style="background:${col(t)};color:${txtOn(col(t))};cursor:pointer" onclick="selQ(${i})">${qLabel(i)}<small>vs ${opp}</small></div>`:`<div class="q rest">${qLabel(i)}<small>휴식</small></div>`}).join("")}</div></div>`;
+  }
+  const q=S.quarters[S.cur],sc=scoreOf(q.id),rec=sc.A+sc.B+sc.C>0||q.draw;
+  if(bigFormat()&&(!S.vshow||(S.vshow!=="all"&&S.vshow!==q.h&&S.vshow!==q.a)))S.vshow=(t&&(q.h===t||q.a===t))?t:q.h;
+  return `<div class="hdr"><div class="t" style="font-size:13px;color:var(--sub);font-weight:700">FC 수요일</div><button class="chip ${me?"lime":""}" onclick="whoSheet()">${me?`${me} ▾`:"나는 누구? ▾"}</button></div>
+ <div class="pad">
+  ${S.live?`<div class="live"><span>🔄</span><div style="flex:1">방금 라인업이 바뀌었어요 · <b>${S.live}</b></div><button class="muted" onclick="S.live=null;S.flash.clear();rerender()">✕</button></div>`:""}
+  <h2 class="big" style="margin-top:0">12월 13일 (토) 19:00</h2>
+  <div class="muted" style="margin-bottom:14px">${S.sport==="futsal"?"상암 풋살장 B구장 · 풋살":"난지 천연잔디 축구장 · 축구"} ${S.format}대${S.format} · ${S.teamCount}팀</div>
+  ${mecard}
+  <div style="height:14px"></div>
+  ${qbar("selQ",{score:true})}
+  <div class="mbar"><span class="row" style="gap:6px">${tb(q.h)}${q.h}팀</span><span style="${rec?"font-size:18px":"color:var(--sub);font-weight:600"}">${rec?`${sc[q.h]} : ${sc[q.a]}`:qLabel(S.cur)}</span><span class="row" style="gap:6px">${q.a}팀${tb(q.a)}</span></div>
+  ${viewSeg(q,true)}
+  ${pitchHTML(S.cur,{me,show:bigFormat()?S.vshow:"all"})}
+  <div class="muted" style="text-align:center;margin-top:14px;font-size:12px">실시간 반영 중 · 광고 없음</div>
+ </div>`;
+};
+function pickMe(n){S.me=n;const t=teamOf(n),i=S.quarters.findIndex(q=>q.h===t||q.a===t);if(i>=0)S.cur=i;S.vshow=null;closeSheet();rerender()}
+function whoSheet(){
+  if(S.screen!=="viewer")return;
+  openSheet(`<h3>나는 누구인가요?</h3><div class="muted">이 기기에 기억해 두고, 내 팀과 출전 쿼터를 강조해서 보여줘요.</div>
+   <div class="grid3">${attendees().map(n=>`<button class="gbtn ${n===S.me?"on":""}" onclick="pickMe('${n}')">${n}</button>`).join("")}</div>
+   <button class="btn sec" style="margin-top:14px;height:44px;font-size:14px" onclick="closeSheet()">그냥 둘러볼게요</button>`);
+}
+// 다른 멤버가 순서를 바꿔 게시 → 열려 있는 보기 화면에 자동 반영
+function simRemotePublish(){
+  if(S.quarters.length<3)return;
+  const a=S.quarters[0],b=S.quarters[2];S.quarters[0]=b;S.quarters[2]=a;
+  S.live=`${qLabel(0)} ↔ ${qLabel(2)} 순서 변경 (박서진님)`;S.flash=new Set([a.id,b.id]);
+  if(S.screen!=="viewer")go("viewer");else rerender();
+  setTimeout(()=>{S.flash.clear();if(S.screen==="viewer")rerender()},3500);
+}
+
+SCREENS.order=()=>{
+  return `${hdr("대진 순서","edit",saveBadge())}
+ <div class="pad">
+  <div class="muted" style="margin:2px 0 12px">≡ 를 끌어서 순서를 바꾸세요. 라인업과 기록은 대진과 함께 움직여요.</div>
+  <div id="mlist">${S.quarters.map((q,i)=>{const sc=scoreOf(q.id),rec=sc.A+sc.B+sc.C>0;const rest=S.teamCount===3?["A","B","C"].find(k=>k!==q.h&&k!==q.a):null;return `
+   <div class="mrow ${S.flash.has(q.id)?"flash":""}" data-i="${i}"><span class="hd">≡</span><span class="no">${qLabel(i)}</span>
+    <div class="vs">${tb(q.h,1)}<span class="muted" style="font-weight:600">vs</span>${tb(q.a,1)}${rec?`<span class="chip" style="margin-left:4px">${sc[q.h]}:${sc[q.a]}</span>`:""}</div>
+    ${rest?`<span class="rest">휴식 ${tb(rest)}</span>`:""}</div>`}).join("")}</div>
+ </div>
+ <div class="pubbar">${S.unpub?`<div class="msg">게시 안 된 변경 <b>${S.unpub}개</b><div class="muted" style="font-size:11px">게시하면 열려 있는 링크도 바로 바뀌어요</div></div><button class="btn pri sm" onclick="orderPublish()">게시하기</button>`:`<div class="msg">✓ 링크에 최신 순서가 보여요</div><button class="btn sec sm" onclick="S.me=S.me||ME;S._askedWho=true;go('viewer')">링크 보기</button>`}</div>`;
+};
+function orderPublish(){S.unpub=0;S.published=true;S.live=S._pendingLive||"대진 순서 변경";S._pendingLive=null;rerender();toast("게시했어요 · 링크를 보고 있는 사람 화면도 바뀌었어요")}
+function bindOrder(){
+  const list=document.getElementById("mlist");if(!list)return;
+  const rows=[...list.querySelectorAll(".mrow")];
+  rows.forEach((row,i)=>{
+    const hd=row.querySelector(".hd");
+    hd.onpointerdown=e=>{
+      e.preventDefault();hd.setPointerCapture(e.pointerId);
+      const h=row.offsetHeight+8,sy=e.clientY;let target=i;row.classList.add("dragging");
+      hd.onpointermove=ev=>{
+        const dy=ev.clientY-sy;row.style.transform=`translateY(${dy}px)`;
+        target=Math.max(0,Math.min(rows.length-1,i+Math.round(dy/h)));
+        rows.forEach((r,j)=>{if(j===i)return;r.style.transform=(i<j&&j<=target)?`translateY(${-h}px)`:(target<=j&&j<i)?`translateY(${h}px)`:""});
+      };
+      hd.onpointerup=()=>{hd.onpointermove=null;row.classList.remove("dragging");if(target!==i)tryMove(i,target);else rows.forEach(r=>r.style.transform="")};
+    };
+  });
+}
+function tryMove(i,j){
+  const has=q=>{const s=scoreOf(q.id);return s.A+s.B+s.C>0};
+  const lo=Math.min(i,j),hi=Math.max(i,j),hit=S.quarters.slice(lo,hi+1).some(has);
+  if(hit){openSheet(`<h3>기록이 있는 경기예요</h3><div class="muted">득점 기록도 대진과 함께 옮겨져요. 옮길까요?</div>
+    <div class="row" style="gap:8px;margin-top:16px"><button class="btn sec" onclick="closeSheet();rerender()">취소</button><button class="btn pri" onclick="closeSheet();doMove(${i},${j})">옮기기</button></div>`);return}
+  doMove(i,j);
+}
+function doMove(i,j){
+  const before=S.quarters.map(q=>q.id);
+  const [q]=S.quarters.splice(i,1);S.quarters.splice(j,0,q);
+  S.flash=new Set([q.id]);S._pendingLive=`${q.h} vs ${q.a} 경기를 ${qLabel(j)}로 옮김`;
+  touch();setTimeout(()=>{S.flash.clear();if(S.screen==="order")rerender()},1500);
+}
+
+SCREENS.exclude=()=>`${hdr("이번 경기 참석자","edit",saveBadge())}
+ <div class="pad">
+  <div class="muted" style="margin-bottom:6px">빼도 팀원 명단에는 남아요. 이미 기록된 득점도 그대로예요.</div>
+  ${Object.keys(S.teams).map(k=>`<div class="lbl row" style="gap:6px">${tb(k)}${k}팀</div>
+   <div class="card list" style="padding:2px 14px">${S.teams[k].map(n=>S.excluded.has(n)?`
+    <div class="it" style="opacity:.45">${av(1)}<div style="flex:1"><div class="nm"><s>${n}</s></div><div class="ds">이번 경기에서 제외됨</div></div><button class="chip" onclick="S.excluded.delete('${n}');rerender()">되돌리기</button></div>`:`
+    <div class="it">${av(1)}<div style="flex:1"><div class="nm">${n}</div><div class="ds">${quartersOf(k).map(i=>qLabel(i)).join(" · ")} 출전</div></div><button class="chip" style="color:var(--danger);border-color:rgba(255,107,107,.35)" onclick="excludeSheet('${n}','${k}')">제외</button></div>`).join("")}</div>`).join("")}
+ </div>`;
+function quartersOf(t){return S.quarters.map((q,i)=>q.h===t||q.a===t?i:-1).filter(i=>i>=0)}
+function excludeSheet(n,t){
+  const qs=quartersOf(t),cands=MEMBERS.filter(m=>!S.selected.has(m));
+  openSheet(`<h3>${n}님을 이번 경기에서 뺄까요?</h3>
+   <div class="muted row" style="gap:6px">${tb(t)} ${t}팀 · ${qs.map(i=>qLabel(i)).join(", ")}에 배치돼 있어요.</div>
+   <div class="lbl">빈자리를 누구로 채울까요?</div>
+   ${cands.slice(0,2).map(c=>`<button class="opt" onclick="doExclude('${n}','${t}','${c}')"><span class="ic">＋</span><div>${c} 넣기<small>오늘 온 팀원 · 같은 자리에 들어가요</small></div></button>`).join("")}
+   <button class="opt" onclick="doExclude('${n}','${t}',null)"><span class="ic">○</span><div>빈자리로 두기<small>${t}팀은 ${active(t).length-1}명으로 뛰어요</small></div></button>`);
+}
+function doExclude(n,t,c){
+  const L=S.teams[t],i=L.indexOf(n);
+  if(c){S.selected.add(c);L.splice(i,1,c);L.push(n);S.quarters.forEach(q=>{const k=q.id+"-"+n;if(S.pos[k])S.pos[q.id+"-"+c]={...S.pos[k]}})}
+  S.excluded.add(n);
+  closeSheet();touch();toast(c?`${quartersOf(t).map(i=>qLabel(i)).join("·")} 자리에 ${c}님을 넣었어요`:`${n}님을 뺐어요 · 득점 기록은 그대로예요`);
+}
+
+function scoreOf(qid){const s={A:0,B:0,C:0};S.goals.filter(g=>g.q===qid&&!g.void).forEach(g=>s[g.team]++);return s}
+function seedGoals(){
+  if(S.seeded)return;S.seeded=true;const q=S.quarters[0],t=q.h,act=active(t),fw=act[act.length-1];
+  const now=Date.now();
+  S.goals.push({id:1,q:q.id,team:t,scorer:fw,by:"박서진",at:now-120000});
+  S.goals.push({id:2,q:q.id,team:t,scorer:fw,by:"이준호",at:now-105000,dup:true});
+}
+function ago(t){const s=Math.round((Date.now()-t)/1000);return s<10?"방금":s<60?`${s}초 전`:`${Math.round(s/60)}분 전`}
+SCREENS.goal=()=>{
+  seedGoals();const q=S.quarters[S.cur],sc=scoreOf(q.id);
+  const feed=S.goals.filter(g=>g.q===q.id).slice().reverse();
+  return `${hdr("득점 기록","edit",`<button class="netchip ${S.offline?"off":""}" onclick="toggleNet()">${S.offline?"● 연결 끊김":"연결 끊김 해보기"}</button>`)}
+ <div class="pad">
+  ${qbar("selQ",{score:true})}
+  <div class="row" style="justify-content:center">${saveBadge()}</div>
+  <div class="score">
+   <div class="tm"><div class="nm">${tb(q.h)}${q.h}팀</div><div class="num">${sc[q.h]}</div></div>
+   <div class="colon">:</div>
+   <div class="tm"><div class="nm">${q.a}팀${tb(q.a)}</div><div class="num">${sc[q.a]}</div></div>
+  </div>
+  <div class="gbig">
+   <button style="border-color:${col(q.h)}" onclick="scorerSheet('${q.h}')"><span class="row" style="gap:6px">＋ ${tb(q.h,1)} 골</span><small>득점자 고르기</small></button>
+   <button style="border-color:${col(q.a)}" onclick="scorerSheet('${q.a}')"><span class="row" style="gap:6px">＋ ${tb(q.a,1)} 골</span><small>득점자 고르기</small></button>
+  </div>
+  ${!feed.length&&!q.draw?`<button class="btn sec sm" style="width:100%;margin-top:10px" onclick="S.quarters[S.cur].draw=true;touch()">0:0 무승부로 기록</button>`:""}
+  ${q.draw&&!feed.length?`<div class="chip" style="margin-top:10px">0:0 무승부로 기록됨</div>`:""}
+  <div class="lbl">기록</div>
+  <div class="feed">${feed.length?feed.map(g=>`
+   <div class="fi ${g.void?"void":""}">${tb(g.team)}
+    <div style="flex:1"><b>${g.scorer||"득점자 모름"}</b>${g.dup&&!g.void?` <span class="tag">중복일 수 있어요</span>`:""}${g.pending?` <span class="tag" style="color:var(--danger);background:rgba(255,107,107,.12)">전송 대기</span>`:""}
+     <div class="muted" style="font-size:12px">${g.by}님 기록 · ${ago(g.at)}</div></div>
+    ${g.void?`<button class="chip" onclick="voidGoal(${g.id},false)">복구</button>`:`<button class="chip" onclick="voidGoal(${g.id},true)">무효</button>`}</div>`).join(""):`<div class="muted" style="padding:14px 0">아직 기록이 없어요</div>`}</div>
+ </div>
+ <div class="cta"><button class="btn sec" onclick="go('result')">결과 보기 →</button></div>`;
+};
+function scorerSheet(t){
+  openSheet(`<h3>${tb(t,1)} ${t}팀 골 · 누가 넣었나요?</h3>
+   <div class="grid3">${active(t).map(n=>`<button class="gbtn" onclick="addGoal('${t}','${n}')">${n}</button>`).join("")}<button class="gbtn" style="color:var(--sub)" onclick="addGoal('${t}',null)">모름</button></div>`);
+}
+function addGoal(t,n){
+  const q=S.quarters[S.cur],now=Date.now();
+  const dup=S.goals.some(g=>g.q===q.id&&g.team===t&&!g.void&&now-g.at<30000&&g.by!==ME);
+  S.goals.push({id:gid++,q:q.id,team:t,scorer:n,by:ME,at:now,dup,pending:S.offline});q.draw=false;closeSheet();
+  if(S.offline){S.pending++;rerender();toast("연결이 끊겨 기기에 보관했어요. 연결되면 다시 보내요")}
+  else{S.saving="ing";rerender();setTimeout(()=>{S.saving="ok";rerender()},600);toast(`${t}팀 골${n?` · ${n}`:""}`)}
+}
+function voidGoal(id,v){S.goals.find(x=>x.id===id).void=v;touch()}
+function toggleNet(){
+  S.offline=!S.offline;
+  if(!S.offline&&S.pending){S.saving="ing";S.goals.forEach(g=>g.pending=false);const n=S.pending;S.pending=0;rerender();setTimeout(()=>{S.saving="ok";rerender();toast(`보관해 둔 ${n}건을 저장했어요`)},900)}
+  else rerender();
+}
+
+SCREENS.result=()=>{
+  const keys=Object.keys(S.teams),st={};keys.forEach(k=>st[k]={w:0,d:0,l:0,gf:0,ga:0});
+  const lines=[];
+  S.quarters.forEach((q,i)=>{const s=scoreOf(q.id),rec=s.A+s.B+s.C>0||q.draw;
+    if(!rec){lines.push({i,q,none:true});return}
+    const a=s[q.h],b=s[q.a];st[q.h].gf+=a;st[q.h].ga+=b;st[q.a].gf+=b;st[q.a].ga+=a;
+    if(a>b){st[q.h].w++;st[q.a].l++}else if(a<b){st[q.a].w++;st[q.h].l++}else{st[q.h].d++;st[q.a].d++}
+    lines.push({i,q,a,b});});
+  const rank=keys.slice().sort((x,y)=>(st[y].w*3+st[y].d)-(st[x].w*3+st[x].d)||(st[y].gf-st[y].ga)-(st[x].gf-st[x].ga));
+  const sc={};S.goals.filter(g=>!g.void&&g.scorer).forEach(g=>sc[g.scorer]=(sc[g.scorer]||0)+1);
+  const top=Object.entries(sc).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  const tn=k=>`${k}팀`;
+  const text=`⚽ FC 수요일 · 12/13 (토)\n\n`+lines.map(l=>l.none?`${qLabel(l.i)} ${tn(l.q.h)} vs ${tn(l.q.a)} · 기록 없음`:`${qLabel(l.i)} ${tn(l.q.h)} ${l.a} : ${l.b} ${tn(l.q.a)}`).join("\n")+
+   `\n\n🏆 ${rank.map((k,i)=>`${i+1}위 ${k}팀 ${st[k].w}승 ${st[k].d}무 ${st[k].l}패`).join(" / ")}`+(top.length?`\n⚽ 득점 ${top.map(([n,c])=>`${n} ${c}`).join(", ")}`:"")+`\n\n자세히 보기 rote.app/s/8fK2qX`;
+  return `${hdr("오늘 결과","goal")}
+ <div class="pad">
+  <div class="card"><table class="stand"><tr><th>팀</th><th>승</th><th>무</th><th>패</th><th>득실</th></tr>
+   ${rank.map((k,i)=>`<tr><td><span class="row" style="gap:8px;font-weight:800">${tb(k)}${k}팀 ${i===0?"🏆":""}</span></td><td>${st[k].w}</td><td>${st[k].d}</td><td>${st[k].l}</td><td>${st[k].gf-st[k].ga>0?"+":""}${st[k].gf-st[k].ga}</td></tr>`).join("")}</table></div>
+  <div class="lbl">단톡방에 올릴 요약</div>
+  <div class="sumtext">${text}</div>
+  <div class="row" style="gap:8px;margin-top:10px"><button class="btn sec sm" style="flex:1" onclick="toast('요약을 복사했어요')">텍스트 복사</button><button class="btn kakao sm" style="flex:1" onclick="toast('카카오톡 공유 창이 열려요')">카카오톡 공유</button></div>
+ </div>
+ <div class="cta"><button class="btn pri" onclick="resetForNext()">＋ 다음 경기 만들기</button></div>`;
+};
+function resetForNext(){S.teams=null;S.quarters=[];S._recoKey=null;S.goals=[];S.excluded=new Set();S.pos={};S.unpub=0;S.published=false;S.seeded=false;S.live=null;S.draft=false;go("setup");toast("이번 경기 설정을 그대로 가져왔어요")}
+
+// ───────── 라우팅 ─────────
+function ensure(id){
+  const i=ORDER.indexOf(id);
+  if(i>=ORDER.indexOf("draw")){
+    if(S.selected.size<S.teamCount*2)S.selected=new Set(LAST);
+    if(!S.quarters.length)syncQuarters();
+  }
+  if(i>ORDER.indexOf("draw")&&!S.teams)doDraw();
+}
+function go(id){
+  closeSheet();ensure(id);S.screen=id;
+  if(S.quarters.length)S.cur=Math.min(S.cur,S.quarters.length-1);
+  if(id==="draw"&&!S.drawnOnce){S._anim=true;S.drawnOnce=true}
+  if(id==="viewer"){S.vshow=null;if(!S.me)S._askedWho=false}
+  if(id!=="join")S.joinStep=S.joinStep&&id==="join"?S.joinStep:0;
+  render(true);
+}
+function render(scrollTop){
+  const sc=document.getElementById("screen");
+  sc.innerHTML=SCREENS[S.screen]();if(scrollTop)sc.scrollTop=0;
+  renderFlow();renderNotes();
+  bindPitch(S.screen==="edit");
+  if(S.screen==="order")bindOrder();
+}
+function rerender(){const sc=document.getElementById("screen"),y=sc.scrollTop;render(false);sc.scrollTop=y}
+render(true);
+</script>
+</body>
+</html>
