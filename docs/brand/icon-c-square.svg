@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 로테 아이콘 C (정사각형, 카카오·앱스토어용): 워드마크. 글꼴에 따라 모양이 달라지므로 배포용은 PNG를 쓴다 -->
+  <rect width="512" height="512" fill="#c6ff3d"/>
+  <text x="256" y="318" text-anchor="middle" font-family="-apple-system,'Apple SD Gothic Neo','Noto Sans KR',sans-serif" font-size="190" font-weight="900" letter-spacing="-12" fill="#0b0f14">로테</text>
+  <rect x="138" y="352" width="236" height="20" rx="10" fill="#0b0f14"/>
+</svg>

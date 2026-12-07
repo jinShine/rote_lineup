@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 로테 아이콘 B 작은 크기용: 선을 굵게, 점을 크게, 센터서클 생략 -->
+  <rect width="512" height="512" rx="112" fill="#0b0f14"/>
+  <rect x="80" y="56" width="352" height="400" rx="44" fill="#12301d" stroke="#c6ff3d" stroke-width="32"/>
+  <line x1="80" y1="256" x2="432" y2="256" stroke="#c6ff3d" stroke-width="32"/>
+  <circle cx="256" cy="150" r="54" fill="#ff8a3d"/>
+  <circle cx="168" cy="356" r="54" fill="#4cc3ff"/>
+  <circle cx="344" cy="356" r="54" fill="#e8ecf1"/>
+</svg>

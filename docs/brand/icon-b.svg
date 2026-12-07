@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 로테 아이콘 B: 경기장 + 세 팀 (A 주황 · B 하늘 · C 흰색) -->
+  <rect width="512" height="512" rx="112" fill="#0b0f14"/>
+  <rect x="96" y="72" width="320" height="368" rx="34" fill="#12301d" stroke="#c6ff3d" stroke-width="16"/>
+  <line x1="96" y1="256" x2="416" y2="256" stroke="#c6ff3d" stroke-width="16"/>
+  <circle cx="256" cy="256" r="62" fill="none" stroke="#c6ff3d" stroke-width="16"/>
+  <circle cx="256" cy="150" r="34" fill="#ff8a3d"/>
+  <circle cx="172" cy="352" r="34" fill="#4cc3ff"/>
+  <circle cx="340" cy="352" r="34" fill="#e8ecf1"/>
+</svg>
