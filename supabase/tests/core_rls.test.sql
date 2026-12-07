@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(47);
+select plan(57);
 
 -- 테스트 사용자 (postgres 권한으로 생성)
 insert into auth.users (id, email) values
@@ -208,7 +208,7 @@ select throws_ok(
 
 -- 초대 링크 재발급 후 옛 토큰은 무효
 select isnt(
-  public.regenerate_invite(current_setting('t.team')::uuid),
+  set_config('t.token2', public.regenerate_invite(current_setting('t.team')::uuid), true),
   current_setting('t.token'), 'regenerate_invite → 새 토큰'
 );
 set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000003","role":"authenticated"}';
@@ -217,8 +217,35 @@ select throws_ok(
   'P0001', 'invite_invalid', '재발급 후 옛 토큰 → invite_invalid'
 );
 
--- 운영자 역할
+-- 연결 수정: 이미 연결된 계정은 스스로 바꿀 수 없고 운영자가 relink_member로 고친다
 set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}';
+do $$ declare v uuid; begin
+  insert into public.players (team_id, display_name)
+    values (current_setting('t.team')::uuid, '이영희') returning id into v;
+  perform set_config('t.p3', v::text, true);
+end $$;
+set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000002","role":"authenticated"}';
+select throws_ok(
+  $$ select public.claim_player(current_setting('t.team')::uuid, current_setting('t.p3')::uuid) $$,
+  'P0001', 'already_linked', '이미 다른 선수와 연결된 계정 → already_linked'
+);
+select throws_ok(
+  $$ select public.relink_member(current_setting('t.team')::uuid, 'aaaaaaaa-0000-0000-0000-000000000002', current_setting('t.p3')::uuid) $$,
+  'P0001', 'not_owner', 'member: relink_member 불가'
+);
+set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}';
+select lives_ok(
+  $$ select public.relink_member(current_setting('t.team')::uuid, 'aaaaaaaa-0000-0000-0000-000000000002', current_setting('t.p3')::uuid) $$,
+  'owner: relink_member로 다른 선수에 연결'
+);
+select is(
+  (select player_id from public.team_members
+    where team_id = current_setting('t.team')::uuid
+      and user_id = 'aaaaaaaa-0000-0000-0000-000000000002'),
+  current_setting('t.p3')::uuid, 'relink 후 member의 연결 선수 = 이영희'
+);
+
+-- 운영자 역할
 select throws_ok(
   $$ select public.set_member_role(current_setting('t.team')::uuid, 'aaaaaaaa-0000-0000-0000-000000000001', 'member') $$,
   'P0001', 'last_owner', '마지막 owner를 member로 내리면 last_owner'
@@ -241,6 +268,11 @@ select is(
   (select count(*)::int from storage.objects where bucket_id = 'player-photos'),
   1, 'member: 모임 사진 읽기 가능'
 );
+select lives_ok(
+  $$ insert into storage.objects (bucket_id, name)
+       values ('player-photos', current_setting('t.team') || '/' || current_setting('t.p3') || '.jpg') $$,
+  'member: 모임 폴더에 업로드 가능'
+);
 set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000003","role":"authenticated"}';
 select is(
   (select count(*)::int from storage.objects where bucket_id = 'player-photos'),
@@ -250,6 +282,30 @@ select throws_ok(
   $$ insert into storage.objects (bucket_id, name)
        values ('player-photos', current_setting('t.team') || '/evil.jpg') $$,
   '42501', null, 'outsider: 모임 폴더에 업로드 불가'
+);
+
+-- ───────── 내보내기: 내보낸 멤버는 현재 토큰으로도 다시 못 들어온다 ─────────
+set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000001","role":"authenticated"}';
+select lives_ok(
+  $$ select public.kick_member(current_setting('t.team')::uuid, 'aaaaaaaa-0000-0000-0000-000000000002') $$,
+  'owner: 멤버 내보내기'
+);
+set local request.jwt.claims = '{"sub":"aaaaaaaa-0000-0000-0000-000000000002","role":"authenticated"}';
+select is(
+  (select count(*)::int from public.teams where id = current_setting('t.team')::uuid),
+  0, '내보낸 멤버: teams 0행'
+);
+select is(
+  (select count(*)::int from public.players where team_id = current_setting('t.team')::uuid),
+  0, '내보낸 멤버: players 0행'
+);
+select throws_ok(
+  $$ select public.join_team(current_setting('t.token2')) $$,
+  'P0001', 'invite_invalid', '내보낸 멤버가 현재 토큰으로 join_team → invite_invalid'
+);
+select throws_ok(
+  $$ select count(*) from public.team_bans $$,
+  '42501', null, 'authenticated: team_bans 직접 읽기 불가'
 );
 
 -- ───────── anon ─────────

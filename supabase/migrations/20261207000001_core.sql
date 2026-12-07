@@ -6,6 +6,14 @@
 
 create extension if not exists pgcrypto with schema extensions;
 
+-- 이후 public에 만드는 테이블·시퀀스·함수는 anon에게 자동으로 열리지 않는다.
+-- 이후 마이그레이션에서 anon이 써야 하는 객체(예: 보기 링크 RPC)는 반드시 명시적으로 GRANT한다.
+alter default privileges for role postgres in schema public revoke all on tables from anon;
+alter default privileges for role postgres in schema public revoke all on sequences from anon;
+alter default privileges for role postgres in schema public revoke execute on functions from anon;
+-- 주의: PUBLIC의 EXECUTE는 Postgres 전역 기본값이라 `in schema` 기본 권한으로는 회수되지 않는다.
+-- (anon은 PUBLIC을 통해 여전히 실행할 수 있으므로) 함수마다 `revoke execute ... from public, anon`을 직접 해야 한다.
+
 -- ───────────────────────── 테이블 ─────────────────────────
 
 create table public.teams (
@@ -50,6 +58,15 @@ create unique index team_members_team_player_key
   on public.team_members (team_id, player_id) where player_id is not null;
 create index team_members_user_id_idx on public.team_members (user_id);
 
+-- 내보낸 멤버 기록. 여기 있는 계정은 초대 링크로 다시 가입하지 못한다.
+-- 직접 접근 권한은 없고 RPC(kick_member/join_team)만 읽고 쓴다.
+create table public.team_bans (
+  team_id   uuid not null references public.teams (id) on delete cascade,
+  user_id   uuid not null references auth.users (id) on delete cascade,
+  banned_at timestamptz not null default now(),
+  primary key (team_id, user_id)
+);
+
 -- 운영자 전용 정보. 스펙의 players.memo/phone을 열 단위 권한 때문에 분리했다.
 create table public.player_private (
   player_id uuid primary key references public.players (id) on delete cascade,
@@ -89,7 +106,8 @@ $$;
 -- ───────────────────────── 테이블 권한(GRANT) ─────────────────────────
 -- Supabase 기본값은 anon/authenticated에 모든 권한을 준다. 필요한 것만 다시 준다.
 
-revoke all on public.teams, public.team_members, public.players, public.player_private from anon, authenticated;
+revoke all on public.teams, public.team_members, public.players, public.player_private, public.team_bans
+  from anon, authenticated;
 
 grant select on public.teams to authenticated;
 -- invite_token, created_by 등은 직접 수정할 수 없다(invite_token은 regenerate_invite로만)
@@ -110,6 +128,7 @@ alter table public.teams enable row level security;
 alter table public.team_members enable row level security;
 alter table public.players enable row level security;
 alter table public.player_private enable row level security;
+alter table public.team_bans enable row level security;  -- 정책 없음: RPC로만 접근
 
 create policy teams_select on public.teams
   for select to authenticated
@@ -216,6 +235,10 @@ begin
   if v_team is null then
     raise exception 'invite_invalid';
   end if;
+  -- 내보낸 멤버는 현재 토큰으로도 다시 들어오지 못한다
+  if exists (select 1 from public.team_bans b where b.team_id = v_team and b.user_id = v_uid) then
+    raise exception 'invite_invalid';
+  end if;
 
   insert into public.team_members (team_id, user_id, role)
   values (v_team, v_uid, 'member')
@@ -252,6 +275,14 @@ begin
     where m.team_id = p_team and m.player_id = p_player and m.user_id <> v_uid
   ) then
     raise exception 'player_taken';
+  end if;
+  -- 이미 다른 선수와 연결돼 있으면 본인이 바꿀 수 없다(운영자가 relink_member로 고친다)
+  if exists (
+    select 1 from public.team_members m
+    where m.team_id = p_team and m.user_id = v_uid
+      and m.player_id is not null and m.player_id <> p_player
+  ) then
+    raise exception 'already_linked';
   end if;
 
   begin
@@ -311,7 +342,24 @@ begin
     raise exception 'cannot_kick_self';
   end if;
 
+  -- set_member_role과 같은 잠금: 역할 변경과 내보내기가 동시에 일어나 owner가 0명이 되는 것을 막는다
+  perform 1 from public.teams where id = p_team for update;
+
+  if exists (
+    select 1 from public.team_members m
+    where m.team_id = p_team and m.user_id = p_user and m.role = 'owner'
+  ) and (
+    select count(*) from public.team_members m
+    where m.team_id = p_team and m.role = 'owner'
+  ) <= 1 then
+    raise exception 'last_owner';
+  end if;
+
   delete from public.team_members where team_id = p_team and user_id = p_user;
+
+  insert into public.team_bans (team_id, user_id)
+  values (p_team, p_user)
+  on conflict (team_id, user_id) do nothing;
 end;
 $$;
 
