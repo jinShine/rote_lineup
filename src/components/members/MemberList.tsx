@@ -6,6 +6,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Sheet } from "@/components/ui/Sheet";
+import { LinkShareSheet } from "@/components/share/LinkShareSheet";
 import { useToast } from "@/components/ui/Toast";
 import { kickMember, regenerateInvite, relinkMember, setMemberRole, type MemberActionResult } from "@/features/teams/actions";
 
@@ -14,6 +15,9 @@ export type MemberRow = {
   role: "owner" | "member";
   playerId: string | null;
   playerName: string | null;
+  // 가입할 때 카카오에서 받은 닉네임·프로필 사진(없으면 null)
+  displayName: string | null;
+  avatarUrl: string | null;
   isMe: boolean;
 };
 // 운영자에게만 전달된다
@@ -23,6 +27,7 @@ type Dialog =
   | { kind: "kick"; member: MemberRow }
   | { kind: "relink"; member: MemberRow }
   | { kind: "regenerate" }
+  | { kind: "share"; url: string }
   | null;
 
 const FAIL_TEXT: Record<string, string> = {
@@ -51,7 +56,8 @@ export function MemberList({
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const label = (m: MemberRow) => m.playerName ?? "연결 안 됨";
+  // 계정 이름: 카카오 닉네임. 없으면 공통 문구
+  const label = (m: MemberRow) => m.displayName ?? "카카오 사용자";
 
   // 결과를 토스트로 알리고 목록을 새로 불러온다. 실패하면 시트를 닫지 않고 문구를 보여준다
   const run = (task: () => Promise<MemberActionResult>, done: string) => {
@@ -81,15 +87,8 @@ export function MemberList({
           setError(FAIL_TEXT[result.reason]);
           return;
         }
-        let copied = false;
-        try {
-          await navigator.clipboard.writeText(`${window.location.origin}/join/${result.token}`);
-          copied = true;
-        } catch {
-          // 복사 권한이 없으면 홈의 "초대 링크 복사"로 복사한다
-        }
-        toast(copied ? "새 초대 링크를 만들었어요. 복사해뒀어요" : "새 초대 링크를 만들었어요");
-        setDialog(null);
+        // await 뒤의 복사는 iOS가 사용자 탭으로 보지 않아 막힌다. 새 링크를 시트로 보여주고 탭으로 복사하게 한다
+        setDialog({ kind: "share", url: `${window.location.origin}/join/${result.token}` });
         router.refresh();
       } catch {
         setError(FAIL_TEXT.failed);
@@ -109,41 +108,48 @@ export function MemberList({
         {members.map((m) => (
           <li key={m.userId} className="py-2.5">
             <div className="flex min-h-11 items-center gap-3 px-1">
-              <Avatar />
+              <Avatar src={m.avatarUrl} />
               <span className="min-w-0 flex-1">
-                <span className={`block truncate text-[15px] font-semibold ${m.playerName ? "" : "text-sub"}`}>
-                  {label(m)}
-                  {m.isMe && <span className="ml-1.5 text-xs font-bold text-lime">· 나</span>}
+                <span className="flex min-w-0 items-center text-[15px] font-semibold">
+                  <span className={`truncate ${m.displayName ? "" : "text-sub"}`}>{label(m)}</span>
+                  {m.isMe && <span className="ml-1.5 shrink-0 text-xs font-bold text-lime">· 나</span>}
                 </span>
-                <span className="block text-xs text-sub">{m.playerName ? "선수 연결됨" : "선수와 연결되지 않았어요"}</span>
+                <span className="block truncate text-xs text-sub">
+                  {m.playerName ? `${m.playerName} 선수와 연결됨` : "연결 안 됨"}
+                </span>
               </span>
               <Chip tone={m.role === "owner" ? "lime" : "default"}>{m.role === "owner" ? "운영자" : "멤버"}</Chip>
             </div>
-            {isOwner && !m.isMe && (
+            {isOwner && (
               <div className="mt-2 flex flex-wrap gap-2 px-1">
+                {/* 운영자 본인도 자기 선수를 연결할 수 있다. 역할 변경·내보내기는 본인에게 보이지 않는다 */}
                 <button type="button" className={actionBtn} onClick={() => setDialog({ kind: "relink", member: m })}>
                   연결 수정
                 </button>
-                <button
-                  type="button"
-                  className={actionBtn}
-                  disabled={pending}
-                  onClick={() =>
-                    run(
-                      () => setMemberRole(teamId, m.userId, m.role === "owner" ? "member" : "owner"),
-                      m.role === "owner" ? `${label(m)}님을 멤버로 바꿨어요` : `${label(m)}님을 운영자로 지정했어요`,
-                    )
-                  }
-                >
-                  {m.role === "owner" ? "운영자 해제" : "운영자로 지정"}
-                </button>
-                <button
-                  type="button"
-                  className={`${actionBtn} border-danger/40 text-danger`}
-                  onClick={() => setDialog({ kind: "kick", member: m })}
-                >
-                  내보내기
-                </button>
+                {!m.isMe && (
+                  <>
+                    <button
+                      type="button"
+                      className={actionBtn}
+                      disabled={pending}
+                      onClick={() =>
+                        run(
+                          () => setMemberRole(teamId, m.userId, m.role === "owner" ? "member" : "owner"),
+                          m.role === "owner" ? `${label(m)}님을 멤버로 바꿨어요` : `${label(m)}님을 운영자로 지정했어요`,
+                        )
+                      }
+                    >
+                      {m.role === "owner" ? "운영자 해제" : "운영자로 지정"}
+                    </button>
+                    <button
+                      type="button"
+                      className={`${actionBtn} border-danger/40 text-danger`}
+                      onClick={() => setDialog({ kind: "kick", member: m })}
+                    >
+                      내보내기
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </li>
@@ -207,10 +213,20 @@ export function MemberList({
         </Sheet>
       )}
 
+      {dialog?.kind === "share" && (
+        <LinkShareSheet
+          title="새 초대 링크를 만들었어요"
+          description="옛 링크는 이제 쓸 수 없어요. 이 링크를 단톡방에 다시 공유해주세요."
+          url={dialog.url}
+          onClose={close}
+        />
+      )}
+
       {dialog?.kind === "relink" && (
         <Sheet open onClose={close} title="어느 선수와 연결할까요?">
           <p className="mt-1 text-[13px] text-sub">
-            지금은 {dialog.member.playerName ? `${dialog.member.playerName}님과 연결돼 있어요.` : "연결된 선수가 없어요."}
+            {dialog.member.isMe ? "내 계정" : `${label(dialog.member)}님 계정`}
+            {dialog.member.playerName ? `은 지금 ${dialog.member.playerName} 선수와 연결돼 있어요.` : "은 아직 연결된 선수가 없어요."}
           </p>
           {error && <p role="alert" className="mt-3 text-[13px] font-bold text-danger">⚠ {error}</p>}
           <div className="mt-3 grid grid-cols-3 gap-2">

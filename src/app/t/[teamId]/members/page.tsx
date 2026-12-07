@@ -38,7 +38,7 @@ async function Members({ params }: { params: Params }) {
   const isOwner = me.role === "owner";
 
   const [{ data: members }, { data: players }] = await Promise.all([
-    supabase.from("team_members").select("user_id, role, player_id, joined_at").eq("team_id", teamId).order("joined_at"),
+    supabase.from("team_members").select("user_id, role, player_id, display_name, avatar_url, joined_at").eq("team_id", teamId).order("joined_at"),
     supabase.from("players").select("id, display_name, archived_at").eq("team_id", teamId).order("display_name"),
   ]);
 
@@ -48,6 +48,8 @@ async function Members({ params }: { params: Params }) {
     role: m.role === "owner" ? "owner" : "member",
     playerId: m.player_id,
     playerName: m.player_id ? (nameOf.get(m.player_id) ?? null) : null,
+    displayName: m.display_name,
+    avatarUrl: m.avatar_url,
     isMe: m.user_id === user.id,
   }));
 

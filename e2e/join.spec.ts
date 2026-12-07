@@ -83,7 +83,15 @@ test("초대 링크를 새로 만들면 옛 링크는 만료된다", async ({ br
   await owner.goto(`/t/${teamId}/members`);
   await owner.getByRole("button", { name: "초대 링크 새로 만들기" }).click();
   await owner.getByRole("dialog").getByRole("button", { name: "새로 만들기" }).click();
-  await expect(owner.getByText("새 초대 링크를 만들었어요")).toBeVisible();
+  // 새 링크는 복사 대신 공유 시트로 보여준다(await 뒤 복사는 iOS에서 막힌다)
+  const sheet = owner.getByRole("dialog", { name: "새 초대 링크를 만들었어요" });
+  await expect(sheet).toBeVisible();
+  const newToken = await readInviteToken(teamId);
+  expect(newToken).not.toBe(token);
+  const link = sheet.getByLabel("링크 주소");
+  await expect(link).toHaveValue(new URL(`/join/${newToken}`, owner.url()).toString());
+  await expect(link).toHaveJSProperty("readOnly", true);
+  await expect(sheet.getByRole("button", { name: "복사" })).toBeVisible();
 
   const page = await memberPage(browser);
   await page.goto(`/join/${token}`);
@@ -104,7 +112,7 @@ test("내보낸 멤버는 모임에 들어갈 수 없다", async ({ browser }) =
   await expect(owner.getByText("이준호")).toBeVisible();
   await owner.getByRole("button", { name: "내보내기" }).click();
   await owner.getByRole("dialog").getByRole("button", { name: "내보내기" }).click();
-  await expect(owner.getByText("이준호님을 내보냈어요")).toBeVisible();
+  await expect(owner.getByText("멤버박님을 내보냈어요")).toBeVisible();
 
   await page.goto(`/t/${teamId}`);
   await page.waitForURL(/\/$/);
@@ -127,7 +135,7 @@ test("운영자로 지정하면 선수 시트에 운영 메모가 보인다", as
 
   await owner.goto(`/t/${teamId}/members`);
   await owner.getByRole("button", { name: "운영자로 지정" }).click();
-  await expect(owner.getByText("이준호님을 운영자로 지정했어요")).toBeVisible();
+  await expect(owner.getByText("멤버박님을 운영자로 지정했어요")).toBeVisible();
 
   await page.goto(`/t/${teamId}/roster`);
   await page.getByRole("button", { name: /박서진/ }).click();
@@ -141,7 +149,7 @@ test("연결 수정으로 계정의 선수를 바꾼다", async ({ browser }) =>
   await addMember(teamId, "member@rote.test", "member");
   await owner.goto(`/t/${teamId}/members`);
   await expect(owner.getByText("연결 안 됨")).toBeVisible();
-  await owner.getByRole("button", { name: "연결 수정" }).click();
+  await owner.getByRole("listitem").filter({ hasText: "멤버박" }).getByRole("button", { name: "연결 수정" }).click();
   await owner.getByRole("dialog").getByRole("button", { name: "박서진" }).click();
   await expect(owner.getByText("박서진님으로 연결했어요")).toBeVisible();
   await expect(owner.getByText("연결 안 됨")).toHaveCount(0);
@@ -176,5 +184,51 @@ test("동시에 같은 선수를 고르면 늦은 쪽은 안내를 보고 목록
   await expect(page.getByRole("button", { name: /이준호/ })).toBeDisabled();
   await expect(page.getByRole("button", { name: /이준호/ })).toContainText("연결됨");
   await page.context().close();
+  await ownerCtx.close();
+});
+
+test("가입 멤버 화면은 카카오 이름과 연결된 선수를 함께 보여준다", async ({ browser }) => {
+  const { teamId, token, owner, ownerCtx } = await setup(browser);
+  // 멤버는 초대 링크로 가입한다(join_team이 user_metadata에서 이름을 채운다)
+  const page = await memberPage(browser);
+  await page.goto(`/join/${token}`);
+  await page.getByRole("button", { name: "이준호" }).click();
+  await page.waitForURL(`**/t/${teamId}`);
+
+  await owner.goto(`/t/${teamId}/members`);
+  const me = owner.getByRole("listitem").filter({ hasText: "운영킴" });
+  await expect(me).toContainText("· 나");
+  await expect(me).toContainText("김민수 선수와 연결됨");
+  const other = owner.getByRole("listitem").filter({ hasText: "멤버박" });
+  await expect(other).toContainText("이준호 선수와 연결됨");
+  await page.context().close();
+  await ownerCtx.close();
+});
+
+test("운영자가 가입 멤버 화면에서 자기 계정을 선수와 연결한다", async ({ browser }) => {
+  const { teamId, owner, ownerCtx } = await setup(browser);
+  await owner.goto(`/t/${teamId}/members`);
+  const me = owner.getByRole("listitem").filter({ hasText: "· 나" });
+  // 본인에게는 연결 수정만 있고 역할 변경·내보내기는 없다
+  await expect(me.getByRole("button", { name: "운영자 해제" })).toHaveCount(0);
+  await expect(me.getByRole("button", { name: "내보내기" })).toHaveCount(0);
+  await me.getByRole("button", { name: "연결 수정" }).click();
+  const sheet = owner.getByRole("dialog");
+  await expect(sheet).toContainText("내 계정은 지금 김민수 선수와 연결돼 있어요.");
+  await sheet.getByRole("button", { name: "박서진" }).click();
+  await expect(owner.getByText("박서진님으로 연결했어요")).toBeVisible();
+  await expect(me).toContainText("박서진 선수와 연결됨");
+  await ownerCtx.close();
+});
+
+test("클립보드가 막힌 브라우저에서는 홈의 초대 링크가 공유 시트를 연다", async ({ browser }) => {
+  const { teamId, token, owner, ownerCtx } = await setup(browser);
+  // 카카오톡 인앱처럼 clipboard API가 없는 환경
+  await owner.addInitScript(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+  await owner.goto(`/t/${teamId}`);
+  await owner.getByRole("button", { name: /초대 링크/ }).click();
+  const sheet = owner.getByRole("dialog", { name: "초대 링크" });
+  await expect(sheet.getByLabel("링크 주소")).toHaveValue(new URL(`/join/${token}`, owner.url()).toString());
+  await expect(sheet.getByRole("button", { name: "복사" })).toBeVisible();
   await ownerCtx.close();
 });
