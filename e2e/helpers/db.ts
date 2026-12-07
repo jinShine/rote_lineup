@@ -16,3 +16,38 @@ export async function listPlayerNames(teamId: string): Promise<string[]> {
   if (error) throw error;
   return (data ?? []).map((p) => p.display_name).sort();
 }
+
+// 테스트 전용: seed 사용자를 모임 멤버로 넣는다
+export async function addMember(teamId: string, email: string, role: "owner" | "member") {
+  const db = admin();
+  const { data, error } = await db.auth.admin.listUsers({ perPage: 200 });
+  if (error) throw error;
+  const user = data.users.find((u) => u.email === email);
+  if (!user) throw new Error(`seed user not found: ${email}`);
+  const { error: insertError } = await db
+    .from("team_members")
+    .upsert({ team_id: teamId, user_id: user.id, role }, { onConflict: "team_id,user_id" });
+  if (insertError) throw insertError;
+}
+
+// 테스트 전용: 팀원을 직접 만든다
+export async function seedPlayers(teamId: string, names: string[]) {
+  const { error } = await admin()
+    .from("players")
+    .insert(names.map((display_name) => ({ team_id: teamId, display_name })));
+  if (error) throw error;
+}
+
+// 테스트 전용: 운영자 전용 정보와 보관 상태를 읽는다
+export async function readPlayer(teamId: string, name: string) {
+  const db = admin();
+  const { data: p, error } = await db
+    .from("players")
+    .select("id, archived_at, photo_path, main_pos")
+    .eq("team_id", teamId)
+    .eq("display_name", name)
+    .single();
+  if (error) throw error;
+  const { data: priv } = await db.from("player_private").select("memo, phone").eq("player_id", p.id).maybeSingle();
+  return { ...p, memo: priv?.memo ?? null, phone: priv?.phone ?? null };
+}
