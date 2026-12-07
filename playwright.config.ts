@@ -2,7 +2,7 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
-  use: { baseURL: "http://localhost:3000" },
+  use: { baseURL: process.env.E2E_BASE_URL ?? "http://localhost:3000" },
   // 개발 서버가 이미 떠 있으면 로컬에서는 재사용
   webServer: {
     command: "npm run dev",

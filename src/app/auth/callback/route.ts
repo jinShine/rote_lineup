@@ -1,13 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { safeNext } from "@/lib/safe-next";
 import { createServerSupabase } from "@/lib/supabase/server";
-
-// 같은 사이트 경로만 허용: 단일 '/'로 시작하고 '//', '/\' 는 거부
-function safeNext(next: string | null): string {
-  if (next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\")) {
-    return next;
-  }
-  return "/auth/after-login";
-}
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;

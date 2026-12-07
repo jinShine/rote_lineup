@@ -29,7 +29,7 @@ export async function loginAs(page: Page, who: keyof typeof USERS) {
   });
   if (error) throw error;
 
-  const baseURL = new URL("http://localhost:3000");
+  const baseURL = new URL(process.env.E2E_BASE_URL ?? "http://localhost:3000");
   await page.context().addCookies(
     [...jar].map(([name, value]) => ({
       name,
