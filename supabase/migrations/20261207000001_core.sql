@@ -18,9 +18,10 @@ alter default privileges for role postgres in schema public revoke execute on fu
 
 create table public.teams (
   id            uuid primary key default gen_random_uuid(),
-  name          text not null check (length(btrim(name)) > 0),
+  -- 길이 제한은 화면·Server Action과 같다(PostgREST로 직접 써도 막힌다)
+  name          text not null check (length(btrim(name)) > 0 and char_length(name) <= 30),
   default_sport text not null default 'futsal' check (default_sport in ('futsal', 'soccer')),
-  home_venue    text,
+  home_venue    text check (char_length(home_venue) <= 60),
   invite_token  text not null unique default encode(extensions.gen_random_bytes(12), 'hex'),
   photo_public  boolean not null default false,
   created_by    uuid not null,
@@ -30,7 +31,7 @@ create table public.teams (
 create table public.players (
   id           uuid primary key default gen_random_uuid(),
   team_id      uuid not null references public.teams (id) on delete cascade,
-  display_name text not null check (length(btrim(display_name)) > 0),
+  display_name text not null check (length(btrim(display_name)) > 0 and char_length(display_name) <= 30),
   photo_path   text,
   main_pos     text,
   sub_pos      text,
@@ -47,6 +48,10 @@ create table public.team_members (
   user_id   uuid not null references auth.users (id) on delete cascade,
   role      text not null default 'member' check (role in ('owner', 'member')),
   player_id uuid,
+  -- 운영자가 계정을 구분할 수 있도록 가입 시점의 카카오 닉네임·프로필 사진을 복사해 둔다.
+  -- create_team/join_team이 JWT user_metadata에서 채우고, join_team을 다시 부를 때마다 갱신한다.
+  display_name text check (char_length(display_name) <= 30),
+  avatar_url   text check (avatar_url like 'https://%' and char_length(avatar_url) <= 2048),
   joined_at timestamptz not null default now(),
   primary key (team_id, user_id),
   -- 연결 선수는 반드시 같은 모임의 선수여야 한다
@@ -70,8 +75,8 @@ create table public.team_bans (
 -- 운영자 전용 정보. 스펙의 players.memo/phone을 열 단위 권한 때문에 분리했다.
 create table public.player_private (
   player_id uuid primary key references public.players (id) on delete cascade,
-  memo      text,
-  phone     text
+  memo      text check (char_length(memo) <= 500),
+  phone     text check (char_length(phone) <= 30)
 );
 
 -- ───────────────────────── 권한 헬퍼 ─────────────────────────
@@ -190,6 +195,35 @@ create trigger players_guard_archive
 
 -- ───────────────────────── RPC ─────────────────────────
 
+-- 로그인 JWT의 user_metadata에서 표시 이름·프로필 사진을 꺼낸다(카카오: name/full_name/nickname, avatar_url/picture).
+-- 카카오 프로필 사진은 http://로 오는 경우가 많아 https://로 바꾸고, https가 아니면 버린다.
+-- security definer RPC 안에서만 부른다(직접 실행 권한 없음).
+create function public.jwt_member_profile(out display_name text, out avatar_url text)
+language plpgsql
+stable
+set search_path = public
+as $$
+declare
+  v_meta jsonb := coalesce(auth.jwt() -> 'user_metadata', '{}'::jsonb);
+begin
+  display_name := left(coalesce(
+    nullif(btrim(v_meta ->> 'name'), ''),
+    nullif(btrim(v_meta ->> 'full_name'), ''),
+    nullif(btrim(v_meta ->> 'nickname'), '')
+  ), 30);
+  avatar_url := coalesce(
+    nullif(btrim(v_meta ->> 'avatar_url'), ''),
+    nullif(btrim(v_meta ->> 'picture'), '')
+  );
+  if avatar_url like 'http://%' then
+    avatar_url := 'https://' || substr(avatar_url, 8);
+  end if;
+  if avatar_url not like 'https://%' or char_length(avatar_url) > 2048 then
+    avatar_url := null;
+  end if;
+end;
+$$;
+
 -- 모임 + owner 멤버십을 한 트랜잭션으로 만든다
 create function public.create_team(p_name text, p_sport text, p_venue text)
 returns uuid
@@ -209,14 +243,15 @@ begin
   values (btrim(p_name), coalesce(p_sport, 'futsal'), nullif(btrim(p_venue), ''), v_uid)
   returning id into v_team;
 
-  insert into public.team_members (team_id, user_id, role)
-  values (v_team, v_uid, 'owner');
+  insert into public.team_members (team_id, user_id, role, display_name, avatar_url)
+  select v_team, v_uid, 'owner', p.display_name, p.avatar_url
+    from public.jwt_member_profile() p;
 
   return v_team;
 end;
 $$;
 
--- 초대 토큰으로 가입. 이미 멤버면 아무것도 바꾸지 않고 team_id를 돌려준다.
+-- 초대 토큰으로 가입. 이미 멤버면 역할·연결은 그대로 두고 표시 이름·사진만 갱신한 뒤 team_id를 돌려준다.
 create function public.join_team(p_token text)
 returns uuid
 language plpgsql
@@ -240,9 +275,12 @@ begin
     raise exception 'invite_invalid';
   end if;
 
-  insert into public.team_members (team_id, user_id, role)
-  values (v_team, v_uid, 'member')
-  on conflict (team_id, user_id) do nothing;
+  insert into public.team_members (team_id, user_id, role, display_name, avatar_url)
+  select v_team, v_uid, 'member', p.display_name, p.avatar_url
+    from public.jwt_member_profile() p
+  on conflict (team_id, user_id) do update
+    set display_name = coalesce(excluded.display_name, team_members.display_name),
+        avatar_url   = coalesce(excluded.avatar_url, team_members.avatar_url);
 
   return v_team;
 end;
@@ -456,6 +494,7 @@ revoke execute on function
   public.is_team_member(uuid),
   public.is_team_owner(uuid),
   public.players_guard_archive(),
+  public.jwt_member_profile(),
   public.create_team(text, text, text),
   public.join_team(text),
   public.claim_player(uuid, uuid),
@@ -477,12 +516,16 @@ grant execute on function
   public.set_member_role(uuid, uuid, text)
 to authenticated;
 
+-- 내부 헬퍼: Supabase 기본 권한이 authenticated에도 실행 권한을 주므로 따로 회수한다(RPC 안에서만 쓴다)
+revoke execute on function public.jwt_member_profile() from authenticated;
+
 -- ───────────────────────── Storage: player-photos ─────────────────────────
 -- 비공개 버킷. 경로는 `{team_id}/{player_id}.jpg`. 첫 폴더(team_id)의 모임 멤버만 읽고 쓴다.
 -- 폴더 이름을 uuid로 캐스팅하지 않고 문자열로 비교한다(잘못된 경로가 캐스팅 오류를 내지 않도록).
 
-insert into storage.buckets (id, name, public)
-values ('player-photos', 'player-photos', false)
+-- 클라이언트가 줄인 JPEG만 받는다(1MB 이하)
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('player-photos', 'player-photos', false, 1048576, '{image/jpeg}')
 on conflict (id) do nothing;
 
 create function public.is_team_member_folder(object_name text)

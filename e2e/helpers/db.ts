@@ -17,7 +17,7 @@ export async function listPlayerNames(teamId: string): Promise<string[]> {
   return (data ?? []).map((p) => p.display_name).sort();
 }
 
-// 테스트 전용: seed 사용자를 모임 멤버로 넣는다
+// 테스트 전용: seed 사용자를 모임 멤버로 넣는다. 표시 이름은 join_team처럼 user_metadata.name에서 가져온다
 export async function addMember(teamId: string, email: string, role: "owner" | "member") {
   const db = admin();
   const { data, error } = await db.auth.admin.listUsers({ perPage: 200 });
@@ -26,7 +26,10 @@ export async function addMember(teamId: string, email: string, role: "owner" | "
   if (!user) throw new Error(`seed user not found: ${email}`);
   const { error: insertError } = await db
     .from("team_members")
-    .upsert({ team_id: teamId, user_id: user.id, role }, { onConflict: "team_id,user_id" });
+    .upsert(
+      { team_id: teamId, user_id: user.id, role, display_name: user.user_metadata?.name ?? null },
+      { onConflict: "team_id,user_id" },
+    );
   if (insertError) throw insertError;
 }
 
