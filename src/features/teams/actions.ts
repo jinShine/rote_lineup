@@ -7,6 +7,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export type CreateTeamState = { error: string; name: string; venue: string } | null;
 
 const NAME_MAX = 30;
+const VENUE_MAX = 60;
 
 // useActionState용 서버 액션: 검증 실패는 throw 대신 상태로 돌려준다
 export async function createTeam(_prev: CreateTeamState, formData: FormData): Promise<CreateTeamState> {
@@ -16,6 +17,7 @@ export async function createTeam(_prev: CreateTeamState, formData: FormData): Pr
 
   if (!name) return { error: "모임 이름을 입력해주세요.", name, venue };
   if (name.length > NAME_MAX) return { error: `모임 이름은 ${NAME_MAX}자 이하로 입력해주세요.`, name, venue };
+  if (venue.length > VENUE_MAX) return { error: `평소 구장은 ${VENUE_MAX}자 이하로 입력해주세요.`, name, venue };
   if (sport !== "futsal" && sport !== "soccer") return { error: "종목을 선택해주세요.", name, venue };
 
   const supabase = await createServerSupabase();

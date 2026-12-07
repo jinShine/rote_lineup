@@ -24,6 +24,9 @@ type Props = {
   placeholder?: string;
 };
 
+// 서버·DB와 같은 이름 길이 제한
+const NAME_MAX = 30;
+
 // macOS가 만드는 NFD 한글을 NFC로 통일한다
 const nfc = (s: string) => s.normalize("NFC");
 
@@ -46,7 +49,9 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
   const list = (items ?? []).map((i) => (i.choice?.kind === "new" ? { ...i, name: i.name.trim() } : i));
   const conflicts = conflictKeys(list, taken);
   const hasEmptyName = list.some((i) => i.choice?.kind === "new" && i.name === "");
-  const unresolved = !isResolved(list, taken) || hasEmptyName;
+  // 붙여넣은 이름은 input maxLength로 잘리지 않으므로 직접 검사한다
+  const hasLongName = list.some((i) => i.choice?.kind === "new" && i.name.length > NAME_MAX);
+  const unresolved = !isResolved(list, taken) || hasEmptyName || hasLongName;
 
   const preview = () => {
     setItems(parsePaste(nfc(raw), normalizedRoster, { matchRoster }));
@@ -90,7 +95,7 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
         value={raw}
         onChange={(e) => setRaw(e.target.value)}
         placeholder={placeholder}
-        className="mt-3.5 min-h-24 w-full resize-none rounded-[14px] border border-line bg-card p-3 text-sm text-text outline-none placeholder:text-mute focus:border-lime/60"
+        className="mt-3.5 min-h-24 w-full resize-none rounded-[14px] border border-line bg-card p-3 text-base text-text outline-none placeholder:text-mute focus:border-lime/60"
       />
       <Button variant="secondary" size="sm" className="mt-2" disabled={raw.trim() === ""} onClick={preview}>
         미리보기
@@ -165,19 +170,21 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
               // 새 이름(이름 수정 가능). 겹치면 오류 카드
               const bad = conflicts.has(item.key);
               const empty = item.name === "";
+              const long = item.name.length > NAME_MAX;
               const t = takenFor(item);
               const first = suggestName(item.name || item.raw, t);
               return (
-                <li key={item.key} className={`mt-2 rounded-[14px] border bg-card px-3 py-2.5 ${bad || empty ? "border-danger/55" : "border-line"}`}>
+                <li key={item.key} className={`mt-2 rounded-[14px] border bg-card px-3 py-2.5 ${bad || empty || long ? "border-danger/55" : "border-line"}`}>
                   <div className="flex items-center gap-2 text-sm font-bold">
                     <Avatar size="sm" />
                     <input
                       id={`name-${item.key}`}
                       aria-label={`${item.raw} 이름`}
-                      maxLength={30}
+                      maxLength={NAME_MAX}
+                      aria-invalid={bad || empty || long}
                       value={items?.find((o) => o.key === item.key)?.name ?? item.name}
                       onChange={(e) => patch(item.key, { name: nfc(e.target.value) })}
-                      className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-bg2 px-2 text-[13px] text-text outline-none focus:border-lime/60"
+                      className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-bg2 px-2 text-base text-text outline-none focus:border-lime/60"
                     />
                     <span className="rounded-full border border-line bg-card2 px-2 py-1 text-[11px] font-bold text-sub">
                       {matchRoster ? "임시 선수" : "새 팀원"}
@@ -189,6 +196,11 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
                   {empty && (
                     <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
                       <span aria-hidden="true">⚠ </span>이름을 입력해주세요.
+                    </p>
+                  )}
+                  {long && (
+                    <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
+                      <span aria-hidden="true">⚠ </span>이름은 {NAME_MAX}자 이하로 줄여주세요. (지금 {item.name.length}자)
                     </p>
                   )}
                   {bad && (
@@ -217,7 +229,7 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
             })}
           </ul>
 
-          <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[26px] pt-3.5">
+          <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5">
             {error && (
               <p role="alert" className="mb-2 text-center text-[13px] font-bold text-danger">
                 {error}

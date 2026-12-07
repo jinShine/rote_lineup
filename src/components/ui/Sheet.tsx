@@ -25,7 +25,7 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="mx-auto max-h-[84%] w-full max-w-[430px] overflow-y-auto rounded-t-3xl border-t border-line bg-card px-[18px] pb-7 pt-2.5"
+        className="mx-auto max-h-[84%] w-full max-w-[430px] overflow-y-auto rounded-t-3xl border-t border-line bg-card px-[18px] pb-[max(28px,env(safe-area-inset-bottom))] pt-2.5"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mx-auto mb-3.5 h-1 w-10 rounded-sm bg-line" />

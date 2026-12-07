@@ -40,4 +40,10 @@ body {
     opacity: 0.4;
     cursor: default;
   }
+  /* iOS(사파리·카카오톡 인앱)는 16px 미만 입력칸에 포커스하면 화면을 확대한다 */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }

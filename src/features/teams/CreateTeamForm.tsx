@@ -31,7 +31,7 @@ export function CreateTeamForm() {
               type="button"
               aria-pressed={sport === s.value}
               onClick={() => setSport(s.value)}
-              className={`h-[38px] flex-1 rounded-[10px] text-sm font-bold ${
+              className={`h-11 flex-1 rounded-[10px] text-sm font-bold ${
                 sport === s.value ? "bg-card2 text-text shadow-[inset_0_0_0_1px_var(--color-lime)]" : "text-sub"
               }`}
             >
@@ -46,6 +46,7 @@ export function CreateTeamForm() {
           name="venue"
           defaultValue={state?.venue}
           placeholder={sport === "futsal" ? "상암 풋살장 B구장" : "난지 천연잔디 축구장"}
+          maxLength={60}
           autoComplete="off"
         />
 
@@ -56,7 +57,7 @@ export function CreateTeamForm() {
         )}
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[26px] pt-3.5">
+      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5">
         <Button variant="primary" type="submit" disabled={pending}>
           다음 · 팀원 등록
         </Button>

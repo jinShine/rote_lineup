@@ -212,7 +212,7 @@ export function PlayerEditSheet({
           value={name}
           maxLength={30}
           onChange={(e) => setName(e.target.value)}
-          className="flex-1 border-0 bg-transparent text-[15px] text-text outline-none"
+          className="flex-1 border-0 bg-transparent text-base text-text outline-none"
         />
       </div>
 
@@ -231,7 +231,7 @@ export function PlayerEditSheet({
             maxLength={500}
             onChange={(e) => setMemo(e.target.value)}
             placeholder="운영자에게만 보여요"
-            className="min-h-24 w-full resize-none rounded-[14px] border border-line bg-card p-3 text-[14px] text-text outline-none"
+            className="min-h-24 w-full resize-none rounded-[14px] border border-line bg-card p-3 text-base text-text outline-none"
           />
           <label htmlFor="player-phone" className="mb-2 mt-[18px] block text-xs font-bold text-sub">
             전화번호
@@ -243,7 +243,7 @@ export function PlayerEditSheet({
               value={phone}
               maxLength={30}
               onChange={(e) => setPhone(e.target.value)}
-              className="flex-1 border-0 bg-transparent text-[15px] text-text outline-none"
+              className="flex-1 border-0 bg-transparent text-base text-text outline-none"
             />
           </div>
         </>

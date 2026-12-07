@@ -15,5 +15,6 @@ test("모임이 없는 로그인 사용자는 /teams/new로 간다", async ({ pa
 
 test("세션 없이 /t/* 접근 시 /로 돌아간다", async ({ page }) => {
   await page.goto("/t/abc");
-  await expect(page).toHaveURL(/localhost:3000\/$/);
+  // baseURL(E2E_BASE_URL)과 무관하게 경로만 검사한다
+  await expect.poll(() => new URL(page.url()).pathname).toBe("/");
 });

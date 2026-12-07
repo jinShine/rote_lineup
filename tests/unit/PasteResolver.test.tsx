@@ -31,6 +31,28 @@ describe("PasteResolver", () => {
     expect(ready).toBeEnabled();
   });
 
+  it("30자를 넘는 이름은 카드에 글로 오류를 보여주고 저장을 막는다", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async () => {});
+    const long = "가".repeat(31);
+    render(
+      <PasteResolver roster={[]} takenNames={new Set()} matchRoster={false} submitLabel={submitLabel} onSubmit={onSubmit} />,
+    );
+    await user.type(screen.getByLabelText("붙여넣기"), `${long}, 이준호`);
+    await user.click(screen.getByRole("button", { name: "미리보기" }));
+
+    expect(screen.getByText(/이름은 30자 이하로 줄여주세요/)).toBeInTheDocument();
+    expect(screen.getByLabelText(`${long} 이름`)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "모든 이름을 확인해주세요" })).toBeDisabled();
+
+    // 한 글자 지우면 저장할 수 있다
+    await user.click(screen.getByLabelText(`${long} 이름`));
+    await user.keyboard("{End}{Backspace}");
+    expect(screen.queryByText(/이름은 30자 이하로 줄여주세요/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "2명 팀원으로 저장" }));
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+  });
+
   it("같은 이름의 팀원이 여러 명이면 선택지와 '다른 사람이에요'를 보여준다", async () => {
     const user = userEvent.setup();
     const roster = [
