@@ -1,26 +1,42 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* 나이트 매치 디자인 토큰 (프로토타입 v3) */
+@theme {
+  --color-bg: #0b0f14;
+  --color-bg2: #0f141b;
+  --color-card: #151b23;
+  --color-card2: #1b222c;
+  --color-line: #262f3b;
+  --color-text: #f3f4f6;
+  --color-sub: #8b95a3;
+  --color-mute: #5b6573;
+  --color-lime: #c6ff3d;
+  --color-lime-dim: rgba(198, 255, 61, 0.14);
+  --color-warn: #ffb020;
+  --color-ok: #34d399;
+  --color-danger: #ff6b6b;
+  --color-kakao: #fee500;
+  --color-kakao-text: #191919;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Pretendard",
+    "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html,
+body {
+  margin: 0;
+  min-height: 100%;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  @apply bg-bg text-text font-sans antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
