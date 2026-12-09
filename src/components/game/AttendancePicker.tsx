@@ -432,7 +432,7 @@ export function AttendancePicker({
           takenNames={takenNames}
           matchRoster
           variant="attend"
-          submitPlacement="inline"
+          submitPlacement="sticky"
           submitLabel={(n) => `${n}명 참석 처리`}
           onSubmit={onPaste}
         />

@@ -22,8 +22,9 @@ type Props = {
   // 서버에서 이름이 겹치면 { duplicate }를 돌려줘 해당 카드를 충돌 상태로 만든다
   onSubmit: (items: PasteItem[]) => Promise<void | { duplicate: string[] }>;
   placeholder?: string;
-  // fixed: 화면 아래 고정 CTA(팀원 등록). inline: 목록 바로 아래(참석자 화면처럼 하단 CTA가 따로 있을 때)
-  submitPlacement?: "fixed" | "inline";
+  // fixed: 화면 아래 고정 CTA(팀원 등록). inline: 목록 바로 아래(참석자 화면처럼 하단 CTA가 따로 있을 때).
+  // sticky: 스크롤되는 시트 안에서 시트 아래에 붙어 늘 보인다(목록은 그 위로 스크롤된다)
+  submitPlacement?: "fixed" | "inline" | "sticky";
   // roster: 팀원 등록(한 목록). attend: 참석자 붙여넣기 시트 — [이름 확인], "체크될 팀원"/"팀원에 없는 이름"으로 나누고
   // 팀원에 없는 이름은 게스트(기본) 또는 팀원 연결을 고른다
   variant?: "roster" | "attend";
@@ -325,7 +326,10 @@ export function PasteResolver({
             className={
               submitPlacement === "fixed"
                 ? "fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5"
-                : "mt-3"
+                : submitPlacement === "sticky"
+                  ? // 시트의 아래 여백(안전 영역 포함)까지 덮도록 그만큼 아래로 내리고 같은 만큼 안쪽 여백을 준다
+                    "sticky bottom-[calc(-1*max(28px,env(safe-area-inset-bottom)))] z-10 -mx-[18px] mt-3 border-t border-line bg-card px-[18px] pb-[max(28px,env(safe-area-inset-bottom))] pt-3"
+                  : "mt-3"
             }
           >
             {error && (
@@ -337,7 +341,7 @@ export function PasteResolver({
               variant={unresolved ? "secondary" : "primary"}
               disabled={unresolved || submitting}
               onClick={submit}
-              className={submitPlacement === "inline" ? "h-12! text-[15px]!" : ""}
+              className={submitPlacement === "fixed" ? "" : "h-12! text-[15px]!"}
             >
               {unresolved ? "모든 이름을 확인해주세요" : submitLabel(list.length)}
             </Button>

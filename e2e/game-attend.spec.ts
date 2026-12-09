@@ -203,3 +203,31 @@ test("투표 명단 붙여넣기 시트: 팀원은 확인해 체크하고, 팀�
   await expect(page.getByRole("region", { name: /^게스트/ }).getByText("용병1")).toBeVisible();
   await expect.poll(() => listAttendeeNames(gameId)).toEqual(["김민수", "박서진", "용병1", "이준호"]);
 });
+
+test("이름이 많아도 [N명 참석 처리]는 시트 아래에 고정돼 늘 보이고, 44px 이상이다", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "고정 버튼 FC");
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5 });
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/attend`);
+
+  await page.getByRole("button", { name: "투표 명단 붙여넣기" }).click();
+  const sheet = page.getByRole("dialog", { name: "투표 명단 붙여넣기" });
+  const names = Array.from({ length: 12 }, (_, i) => `손님${i + 1}`);
+  await sheet.getByLabel("붙여넣기", { exact: true }).fill(names.join(", "));
+  await sheet.getByRole("button", { name: "이름 확인" }).click();
+
+  const submit = sheet.getByRole("button", { name: "12명 참석 처리" });
+  await expect(submit).toBeInViewport({ ratio: 1 });
+  const viewport = page.viewportSize()!;
+  const box = (await submit.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+  // 목록 맨 끝 카드는 처음엔 화면 밖(목록이 버튼 위로 스크롤된다)
+  await expect(sheet.getByLabel("손님12 이름")).not.toBeInViewport();
+  await sheet.getByLabel("손님12 이름").scrollIntoViewIfNeeded();
+  await expect(submit).toBeInViewport({ ratio: 1 });
+
+  await submit.click();
+  await expect(page.getByText("12명을 참석자로 추가했어요")).toBeVisible();
+  await expect.poll(async () => (await listAttendeeNames(gameId)).length).toBe(12);
+});
