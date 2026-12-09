@@ -180,14 +180,13 @@ test("투표 명단 붙여넣기 시트: 팀원은 확인해 체크하고, 팀�
   await box.fill("김민수, 이준호, 준호형, 용병1");
   await sheet.getByRole("button", { name: "이름 확인" }).click();
 
+  // 정확히 같은 이름은 미리 팀원으로 골라 둔다('맞아요'를 누르지 않는다)
   await expect(sheet.getByRole("group", { name: "체크될 팀원 2명" })).toBeVisible();
+  await expect(sheet.getByRole("button", { name: "맞아요" })).toHaveCount(0);
   const unknown = sheet.getByRole("group", { name: "팀원에 없는 이름 2명" });
+  // 팀원에 없는 이름은 기본이 '게스트로 추가'
   await expect(unknown.getByRole("button", { name: "게스트로 추가" })).toHaveCount(2);
-  const yes = sheet.getByRole("button", { name: "맞아요" });
-  await expect(yes).toHaveCount(2);
-  await yes.first().click();
-  await expect(yes).toHaveCount(1);
-  await yes.click();
+  for (const b of await unknown.getByRole("button", { name: "게스트로 추가" }).all()) await expect(b).toHaveAttribute("aria-pressed", "true");
   // '준호형'은 박서진에게 연결한다(이름이 달라도 팀원을 직접 고를 수 있다)
   await unknown.getByRole("button", { name: "팀원과 연결" }).first().click();
   await sheet.getByLabel("준호형 → 연결할 팀원").selectOption({ label: "박서진" });
@@ -230,4 +229,25 @@ test("이름이 많아도 [N명 참석 처리]는 시트 아래에 고정돼 늘
   await submit.click();
   await expect(page.getByText("12명을 참석자로 추가했어요")).toBeVisible();
   await expect.poll(async () => (await listAttendeeNames(gameId)).length).toBe(12);
+});
+
+test("붙여넣기: '김민수, 이준호, 홍길동'은 더 누르지 않고 제출하면 팀원 2명 체크 + 게스트 1명", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "자동 확인 FC");
+  await seedPlayers(teamId, ["김민수", "이준호", "박서진"]);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5 });
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/attend`);
+
+  await page.getByRole("button", { name: "투표 명단 붙여넣기" }).click();
+  const sheet = page.getByRole("dialog", { name: "투표 명단 붙여넣기" });
+  await sheet.getByLabel("붙여넣기", { exact: true }).fill("김민수, 이준호, 홍길동");
+  await sheet.getByRole("button", { name: "이름 확인" }).click();
+  await sheet.getByRole("button", { name: "3명 참석 처리" }).click();
+
+  await expect(page.getByText("3명을 참석자로 추가했어요")).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /김민수/ })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("checkbox", { name: /이준호/ })).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByRole("checkbox", { name: /박서진/ })).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByRole("region", { name: /^게스트/ }).getByText("홍길동")).toBeVisible();
+  await expect.poll(() => listAttendeeNames(gameId)).toEqual(["김민수", "이준호", "홍길동"]);
 });

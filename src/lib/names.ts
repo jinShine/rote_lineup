@@ -20,19 +20,26 @@ export function baseName(name: string): string {
     .trim()
 }
 
-export function parsePaste(raw: string, roster: RosterEntry[], opts: { matchRoster: boolean }): PasteItem[] {
+// autoConfirmExact(참석자 붙여넣기): 후보가 한 명뿐이고 그 이름과 정확히 같으면 미리 그 팀원으로 고른다.
+// 구분 이름 팀원(김민수B 등)과 함께 겹치면 그대로 묻는다
+export function parsePaste(
+  raw: string,
+  roster: RosterEntry[],
+  opts: { matchRoster: boolean; autoConfirmExact?: boolean },
+): PasteItem[] {
   // 보관된 선수는 후보에서 제외
   const active = roster.filter((r) => !r.archived)
   return splitNames(raw).map((name, index) => {
     const candidates = opts.matchRoster
       ? active.filter((r) => r.displayName === name || baseName(r.displayName) === name)
       : []
+    const exact = opts.autoConfirmExact && candidates.length === 1 && candidates[0].displayName === name ? candidates[0] : null
     return {
       key: `${index}`,
       raw: name,
       name,
       candidates,
-      choice: candidates.length === 0 ? { kind: 'new' } : null,
+      choice: exact ? { kind: 'member', playerId: exact.id } : candidates.length === 0 ? { kind: 'new' } : null,
     }
   })
 }

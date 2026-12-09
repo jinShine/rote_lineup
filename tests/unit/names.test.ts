@@ -29,6 +29,22 @@ describe('names', () => {
     expect(items.map((i) => i.key)).toEqual(['0', '1', '2', '3', '4'])
   })
 
+  it('parsePaste autoConfirmExact: 팀원 한 명과 정확히 같은 이름만 미리 그 팀원으로 고른다', () => {
+    const r = parsePaste(' 김민수 , 이준호, 홍길동', roster, { matchRoster: true, autoConfirmExact: true })
+    // 김민수: 김민수B·김민수(92) 두 명과 겹치므로 묻는다. 이준호: 정확히 한 명. 홍길동: 팀원 아님
+    expect(r.map((i) => i.choice)).toEqual([null, { kind: 'member', playerId: 'p3' }, { kind: 'new' }])
+    expect(r[1].name).toBe('이준호')
+    // 구분 이름으로만 겹치면(정확히 같지 않음) 묻는다
+    expect(parsePaste('김민수', [{ id: 'p1', displayName: '김민수B' }], { matchRoster: true, autoConfirmExact: true })[0].choice).toBeNull()
+    // 정확히 같은 팀원이 있어도 구분 이름 팀원이 함께 겹치면 묻는다
+    const both = [{ id: 'a', displayName: '김민수' }, { id: 'b', displayName: '김민수B' }]
+    expect(parsePaste('김민수', both, { matchRoster: true, autoConfirmExact: true })[0].choice).toBeNull()
+    // 보관된 팀원은 후보가 아니다
+    expect(parsePaste('박서진', roster, { matchRoster: true, autoConfirmExact: true })[0].choice).toEqual({ kind: 'new' })
+    // 옵션이 없으면 그대로 묻는다(팀원 등록 등 기존 동작)
+    expect(parsePaste('이준호', roster, { matchRoster: true })[0].choice).toBeNull()
+  })
+
   it('parsePaste: matchRoster=false면 항상 new', () => {
     expect(parsePaste('김민수', roster, { matchRoster: false })[0].choice).toEqual({ kind: 'new' })
   })

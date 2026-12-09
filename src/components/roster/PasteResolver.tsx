@@ -74,7 +74,8 @@ export function PasteResolver({
   const unresolved = !isResolved(list, taken) || hasEmptyName || hasLongName;
 
   const preview = () => {
-    setItems(parsePaste(nfc(raw), normalizedRoster, { matchRoster }));
+    // 참석자 붙여넣기는 팀원 한 명과 정확히 같은 이름을 미리 확인해 둔다(팀원 등록은 그대로 묻는다)
+    setItems(parsePaste(nfc(raw), normalizedRoster, { matchRoster, autoConfirmExact: attend }));
     setServerTaken(new Set());
     setLinking(new Set());
     setError(null);

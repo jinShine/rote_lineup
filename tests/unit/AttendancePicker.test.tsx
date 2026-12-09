@@ -241,7 +241,9 @@ describe("AttendancePicker 투표 명단 붙여넣기 시트", () => {
     expect(within(unknown).getByText("게스트")).toBeInTheDocument();
     expect(within(sheet).queryByText("임시 선수")).toBeNull();
 
-    await user.click(within(members).getByRole("button", { name: "맞아요" }));
+    // 팀원 한 명과 정확히 같은 이름은 미리 '✓ 팀원'으로 골라 둔다(누를 것 없음)
+    expect(within(members).queryByRole("button", { name: "맞아요" })).toBeNull();
+    expect(within(members).getByText("팀원")).toBeInTheDocument();
     await user.click(within(sheet).getByRole("button", { name: "2명 참석 처리" }));
     expect(addAttendees).toHaveBeenCalledWith("g1", ["p1"], ["용병1"]);
     // 성공하면 시트를 닫고 알린다
@@ -276,6 +278,34 @@ describe("AttendancePicker 투표 명단 붙여넣기 시트", () => {
     await user.click(within(sheet).getByRole("button", { name: "1명 참석 처리" }));
     await waitFor(() => expect(within(sheet).getByText("이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.")).toBeInTheDocument());
     expect(screen.getByRole("dialog", { name: "투표 명단 붙여넣기" })).toBeInTheDocument();
+  });
+});
+
+describe("AttendancePicker 붙여넣기 자동 확인", () => {
+  it("정확히 같은 이름 하나는 미리 체크될 팀원, [취소]하면 다시 묻는다. 구분 이름 여러 명은 묻는다", async () => {
+    const user = setup({ players: [player("p1", "김민수"), player("p2", "이준호B"), player("p3", "이준호(92)")] });
+    await user.click(screen.getByRole("button", { name: "투표 명단 붙여넣기" }));
+    const sheet = screen.getByRole("dialog", { name: "투표 명단 붙여넣기" });
+    await user.type(within(sheet).getByLabelText("붙여넣기"), "김민수, 이준호");
+    await user.click(within(sheet).getByRole("button", { name: "이름 확인" }));
+    const members = within(sheet).getByRole("group", { name: "체크될 팀원 2명" });
+    expect(within(members).getByText("같은 이름의 팀원이 2명 있어요. 누구인가요?")).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "모든 이름을 확인해주세요" })).toBeDisabled();
+    await user.click(within(members).getByRole("button", { name: "김민수 연결 취소" }));
+    // 취소하면 확인 카드로 돌아가 [맞아요]/[다른 사람이에요]를 고를 수 있다
+    expect(within(members).getByRole("button", { name: "맞아요" })).toBeInTheDocument();
+    expect(within(members).getAllByRole("button", { name: "다른 사람이에요" })).toHaveLength(2);
+  });
+
+  it("'김민수, 이준호, 홍길동'은 더 누르지 않고 바로 [3명 참석 처리]로 팀원 2명 + 게스트 1명", async () => {
+    addAttendees.mockResolvedValue({ ok: true, data: { added: [] } });
+    const user = setup({ players: [player("p1", "김민수"), player("p2", "이준호")] });
+    await user.click(screen.getByRole("button", { name: "투표 명단 붙여넣기" }));
+    const sheet = screen.getByRole("dialog", { name: "투표 명단 붙여넣기" });
+    await user.type(within(sheet).getByLabelText("붙여넣기"), "김민수, 이준호, 홍길동");
+    await user.click(within(sheet).getByRole("button", { name: "이름 확인" }));
+    await user.click(within(sheet).getByRole("button", { name: "3명 참석 처리" }));
+    expect(addAttendees).toHaveBeenCalledWith("g1", ["p1", "p2"], ["홍길동"]);
   });
 });
 
