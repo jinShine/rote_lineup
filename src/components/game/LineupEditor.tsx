@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Header } from "@/components/ui/Header";
@@ -87,6 +87,11 @@ export function LineupEditor(props: Props) {
     setDraftRev((r) => Math.max(r, props.draftRev));
   });
   const inflight = useRef(0);
+  const shareTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 화면을 떠나면 공유 화면 이동 예약을 취소한다
+  useEffect(() => () => {
+    if (shareTimer.current) clearTimeout(shareTimer.current);
+  }, []);
   const failedOp = useRef<Op | null>(null);
 
   const match = matches[cur];
@@ -204,7 +209,8 @@ export function LineupEditor(props: Props) {
   };
 
   const onPublish = async () => {
-    if (publishing) return;
+    // 저장 중이거나 실패한 편집이 있으면 게시하지 않는다(게시본이 화면과 달라진다)
+    if (publishing || save !== "saved") return;
     setPublishing(true);
     const res = await publishGame(gameId);
     if (res.ok) {
@@ -212,7 +218,7 @@ export function LineupEditor(props: Props) {
       setPublishedRev((r) => Math.max(r, res.data.publishedRev));
       setEverPublished(true);
       toast("게시했어요 · 같은 링크에 바로 반영돼요");
-      setTimeout(() => router.push(shareHref), SHARE_DELAY_MS);
+      shareTimer.current = setTimeout(() => router.push(shareHref), SHARE_DELAY_MS);
     } else {
       toast(res.reason === "not_drawn" ? "팀 추첨을 먼저 해주세요" : PUBLISH_FAILED);
     }
@@ -289,7 +295,7 @@ export function LineupEditor(props: Props) {
         draftRev={draftRev}
         publishedRev={publishedRev}
         everPublished={everPublished}
-        publishing={publishing}
+        publishing={publishing || save !== "saved"}
         onPublish={onPublish}
         onShare={() => router.push(shareHref)}
       />

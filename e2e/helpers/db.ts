@@ -223,7 +223,8 @@ export async function updatePlacement(
   if (error) throw error;
 }
 
-// 테스트 전용: 게시(Task 11) 전이므로 지금 초안을 게시한 것처럼 만든다(published_rev = draft_rev)
+// 테스트 전용: 스냅샷 없이 게시 상태만 흉내 낸다(published_rev = draft_rev). 게시 바 상태 테스트에만 쓴다.
+// 보기 링크(get_shared_game)는 스냅샷이 없어 "게시 전"으로 보이므로, 실제 게시가 필요하면 화면의 [게시하기]를 쓴다
 export async function markPublished(gameId: string) {
   const db = admin();
   const { data: g, error } = await db.from("games").select("draft_rev").eq("id", gameId).single();

@@ -7,7 +7,7 @@ type Props = {
   publishedRev: number;
   // 한 번이라도 게시했는지(games.published_at)
   everPublished: boolean;
-  // 게시 요청 중이면 [게시하기]를 막는다(두 번 누름 방지)
+  // 게시 요청 중이거나 저장이 끝나지 않았으면 [게시하기]를 막는다(두 번 누름·저장 안 된 편집 방지)
   publishing?: boolean;
   onPublish: () => void;
   onShare: () => void;

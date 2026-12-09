@@ -24,6 +24,8 @@ export type SharedSnapshot = {
 
 export type SharedResult =
   | { kind: "not_found" }
+  // DB·네트워크 오류. 링크가 틀린 것과 구분해 다시 열기를 안내한다
+  | { kind: "error" }
   | { kind: "closed" }
   | { kind: "unpublished" }
   | { kind: "ok"; teamName: string; publishedAt: string; snapshot: SharedSnapshot };
@@ -61,4 +63,10 @@ export function parseShared(raw: unknown): SharedResult {
     return { kind: "not_found" };
   }
   return { kind: "ok", teamName: raw.team_name, publishedAt: raw.published_at, snapshot: raw.snapshot };
+}
+
+// RPC 응답 전체({data, error})를 화면 상태로 바꾼다. 오류는 "없는 링크"가 아니라 연결 오류다
+export function sharedFromRpc({ data, error }: { data: unknown; error: unknown }): SharedResult {
+  if (error) return { kind: "error" };
+  return parseShared(data);
 }

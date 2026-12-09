@@ -90,3 +90,23 @@ describe("LineupEditor 게시", () => {
     expect(screen.getByText("✓ 최신 라인업이 게시됐어요")).toBeInTheDocument();
   });
 });
+
+describe("LineupEditor 게시: 저장되지 않은 편집", () => {
+  beforeEach(() => {
+    publishGame.mockReset();
+    push.mockReset();
+  });
+
+  it("저장이 실패한 동안에는 [게시하기]가 비활성", async () => {
+    const { saveSlots } = await import("@/features/games/actions");
+    vi.mocked(saveSlots).mockResolvedValue({ ok: false, reason: "unknown" });
+    renderEditor();
+    const user = userEvent.setup();
+    expect(screen.getByRole("button", { name: "게시하기" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "김민수, A팀, GK" }));
+    await user.click(screen.getByRole("button", { name: /이 쿼터 포지션 변경/ }));
+    await user.click(screen.getByRole("button", { name: "DF" }));
+    expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "게시하기" })).toBeDisabled();
+  });
+});
