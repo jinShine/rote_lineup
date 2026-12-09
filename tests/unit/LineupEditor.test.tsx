@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { ToastProvider } from "@/components/ui/Toast";
 
 const saveSlots = vi.fn();
+const addMatch = vi.fn();
+const copyPrevious = vi.fn();
 const refresh = vi.fn();
 vi.mock("@/features/games/actions", () => ({
   saveSlots: (...a: unknown[]) => saveSlots(...a),
-  addMatch: vi.fn(),
-  copyPrevious: vi.fn(),
+  addMatch: (...a: unknown[]) => addMatch(...a),
+  copyPrevious: (...a: unknown[]) => copyPrevious(...a),
   publishGame: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh }) }));
@@ -37,6 +40,8 @@ const base: P = {
   matches,
   slots: allField,
   draftRev: 3,
+  gameVersion: 0,
+  matchVersions: { m0: 0 },
   publishedRev: 3,
   everPublished: true,
   backHref: "/back",
@@ -151,7 +156,7 @@ describe("LineupEditor 끌기 안내", () => {
   });
 
   it("첫 끌기가 저장되면 안내를 숨기고 다시 보이지 않는다", async () => {
-    saveSlots.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    saveSlots.mockResolvedValue({ ok: true, data: { draftRev: 4, version: 1 } });
     const { unmount } = render(<LineupEditor {...base} />);
     dragToken("김민수");
     await waitFor(() => expect(screen.queryByText(HINT)).toBeNull());
@@ -174,5 +179,167 @@ describe("LineupEditor 끌기 안내", () => {
     localStorage.setItem(KEY, "1");
     render(<LineupEditor {...base} />);
     expect(screen.queryByText(HINT)).toBeNull();
+  });
+});
+
+describe("LineupEditor 동시 수정 충돌(낙관적 잠금 §9.10)", () => {
+  const STALE_NAMED = "방금 박서진님이 바꿨어요";
+  const STALE_ANON = "방금 다른 멤버가 바꿨어요";
+
+  beforeEach(() => {
+    saveSlots.mockReset();
+    addMatch.mockReset();
+    copyPrevious.mockReset();
+    refresh.mockReset();
+    localStorage.setItem("rote:lineup-hint-dismissed", "1");
+  });
+
+  function setup(props: Partial<P> = {}) {
+    const view = render(
+      <ToastProvider>
+        <LineupEditor {...base} {...props} />
+      </ToastProvider>,
+    );
+    return { user: userEvent.setup(), view };
+  }
+
+  async function setPos(user: ReturnType<typeof userEvent.setup>, name: string, pos: string) {
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${name}, `) }));
+    await user.click(screen.getByRole("button", { name: /이 쿼터 포지션 변경/ }));
+    await user.click(screen.getByRole("button", { name: pos }));
+  }
+
+  // 서버 흉내: 쿼터 version이 맞으면 +1, 아니면 stale. 응답은 flush()로 하나씩 보낸다
+  function fakeServer(start = 0) {
+    let version = start;
+    const pending: (() => void)[] = [];
+    saveSlots.mockImplementation(
+      (_id: string, _rows: Slot[], v: number) =>
+        new Promise((resolve) =>
+          pending.push(() => {
+            if (v !== version) resolve({ ok: false, reason: "stale", editor: "박서진", version });
+            else {
+              version += 1;
+              resolve({ ok: true, data: { draftRev: 3 + version, version } });
+            }
+          }),
+        ),
+    );
+    return {
+      flush: async () => {
+        await act(async () => {
+          pending.splice(0).forEach((f) => f());
+        });
+      },
+      bumpByOther: () => {
+        version += 1;
+      },
+    };
+  }
+
+  it("한 쿼터를 빠르게 두 번 고치면 앞 저장의 새 version으로 다음 저장을 보낸다: 둘 다 성공, 충돌 토스트 없음", async () => {
+    const server = fakeServer();
+    const { user } = setup();
+    await setPos(user, "김민수", "GK");
+    await setPos(user, "이준호", "FW");
+    // 앞 저장이 끝나기 전에는 다음 저장을 보내지 않는다
+    expect(saveSlots).toHaveBeenCalledTimes(1);
+    await server.flush();
+    await vi.waitFor(() => expect(saveSlots).toHaveBeenCalledTimes(2));
+    await server.flush();
+
+    expect(saveSlots.mock.calls.map((c) => c[2])).toEqual([0, 1]);
+    expect(await screen.findByText("저장됨")).toBeInTheDocument();
+    expect(screen.queryByText(STALE_NAMED)).toBeNull();
+    expect(screen.queryByRole("button", { name: "다시 적용" })).toBeNull();
+    expect(screen.getByRole("button", { name: "김민수, A팀, GK" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "이준호, A팀, FW" })).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("다른 멤버가 먼저 바꿨으면(stale) 되돌리고 서버 값을 다시 받고 '방금 박서진님이 바꿨어요' + [다시 적용]", async () => {
+    const server = fakeServer();
+    server.bumpByOther();
+    const { user } = setup();
+    await setPos(user, "김민수", "GK");
+    await server.flush();
+
+    expect(await screen.findByText(STALE_NAMED)).toBeInTheDocument();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // 낙관적 변경은 되돌린다
+    expect(screen.getByRole("button", { name: "김민수, A팀, DF" })).toBeInTheDocument();
+    expect(screen.queryByText("저장 실패 · 다시 시도")).toBeNull();
+
+    // [다시 적용]: 같은 변경을 새 version(서버가 알려준 1)으로 한 번 다시 보낸다
+    await user.click(screen.getByRole("button", { name: "다시 적용" }));
+    expect(screen.getByRole("button", { name: "김민수, A팀, GK" })).toBeInTheDocument();
+    await server.flush();
+    expect(saveSlots).toHaveBeenCalledTimes(2);
+    expect(saveSlots.mock.calls[1][1]).toEqual(saveSlots.mock.calls[0][1]);
+    expect(saveSlots.mock.calls[1][2]).toBe(1);
+    expect(await screen.findByText("저장됨")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "김민수, A팀, GK" })).toBeInTheDocument();
+  });
+
+  it("마지막으로 바꾼 사람 이름이 없으면 '방금 다른 멤버가 바꿨어요'", async () => {
+    saveSlots.mockResolvedValue({ ok: false, reason: "stale", editor: null, version: 2 });
+    const { user } = setup();
+    await setPos(user, "김민수", "GK");
+    expect(await screen.findByText(STALE_ANON)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "다시 적용" })).toBeInTheDocument();
+  });
+
+  it("[다시 적용]도 stale이면 보통 실패 문구를 보이고 [다시 적용]을 다시 띄우지 않는다", async () => {
+    saveSlots.mockResolvedValue({ ok: false, reason: "stale", editor: "박서진", version: 2 });
+    const { user } = setup();
+    await setPos(user, "김민수", "GK");
+    await user.click(await screen.findByRole("button", { name: "다시 적용" }));
+    expect(await screen.findByText("저장하지 못했어요. 잠시 후 다시 시도해주세요.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "다시 적용" })).toBeNull();
+    expect(saveSlots).toHaveBeenCalledTimes(2);
+    expect(saveSlots.mock.calls[1][2]).toBe(2);
+    expect(screen.getByRole("button", { name: "김민수, A팀, DF" })).toBeInTheDocument();
+  });
+
+  it("서버 값으로 다시 맞추면(draftRev 변경) version도 서버 props에서 받는다", async () => {
+    saveSlots.mockResolvedValue({ ok: true, data: { draftRev: 9, version: 6 } });
+    const { user, view } = setup();
+    view.rerender(
+      <ToastProvider>
+        <LineupEditor {...base} draftRev={8} gameVersion={2} matchVersions={{ m0: 5 }} />
+      </ToastProvider>,
+    );
+    await setPos(user, "김민수", "GK");
+    await vi.waitFor(() => expect(saveSlots).toHaveBeenCalledTimes(1));
+    expect(saveSlots.mock.calls[0][2]).toBe(5);
+  });
+
+  it("쿼터 추가는 경기 version을 보내고, stale이면 [다시 적용]으로 새 version으로 다시 보낸다", async () => {
+    addMatch
+      .mockResolvedValueOnce({ ok: false, reason: "stale", editor: "박서진", version: 4 })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { match: { id: "m1", home: "A", away: "B" }, slots: [], draftRev: 6, gameVersion: 5 },
+      });
+    const { user } = setup({ gameVersion: 3 });
+    await user.click(screen.getByRole("button", { name: /추가/ }));
+    expect(await screen.findByText(STALE_NAMED)).toBeInTheDocument();
+    expect(addMatch).toHaveBeenLastCalledWith("g1", 3);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "다시 적용" }));
+    expect(await screen.findByText("2Q를 추가했어요")).toBeInTheDocument();
+    expect(addMatch).toHaveBeenLastCalledWith("g1", 4);
+  });
+
+  it("이전 배치 복사는 쿼터 version을 보내고 성공하면 새 version을 쓴다", async () => {
+    copyPrevious.mockResolvedValue({ ok: true, data: { slots: allField.m0, draftRev: 4, version: 7 } });
+    saveSlots.mockResolvedValue({ ok: true, data: { draftRev: 5, version: 8 } });
+    const { user } = setup({ matchVersions: { m0: 6 } });
+    await user.click(screen.getByRole("button", { name: "⧉ 이전 배치 복사" }));
+    await screen.findByText("이전 배치를 복사했어요");
+    expect(copyPrevious).toHaveBeenCalledWith("m0", 6);
+    await setPos(user, "김민수", "GK");
+    await vi.waitFor(() => expect(saveSlots).toHaveBeenCalledTimes(1));
+    expect(saveSlots.mock.calls[0][2]).toBe(7);
   });
 });

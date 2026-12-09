@@ -87,84 +87,84 @@ end $$;
 set local role authenticated;
 set local request.jwt.claims = '{"role":"authenticated"}';
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, null) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'not_authenticated', '로그인 없이 → not_authenticated'
 );
 
 set local request.jwt.claims = '{"sub":"ffffffff-0000-0000-0000-000000000001","role":"authenticated"}';
 select throws_ok(
-  $$ select public.exclude_attendee(gen_random_uuid(), null) $$,
+  $$ select public.exclude_attendee(gen_random_uuid(), null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = gen_random_uuid())) $$,
   'P0001', 'not_found', '없는 참석자 → not_found'
 );
 
 set local request.jwt.claims = '{"sub":"ffffffff-0000-0000-0000-000000000003","role":"authenticated"}';
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, null) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'not_member', 'outsider → not_member'
 );
 
 set local request.jwt.claims = '{"sub":"ffffffff-0000-0000-0000-000000000001","role":"authenticated"}';
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.undrawn')::uuid, null) $$,
+  $$ select public.exclude_attendee(current_setting('t.undrawn')::uuid, null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.undrawn')::uuid)) $$,
   'P0001', 'not_drawn', '추첨 전 경기 → not_drawn'
 );
 
 -- 잘못된 fills
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '{}'::jsonb) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '{}'::jsonb, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '배열이 아닌 fills → invalid_fill'
 );
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '[null]'::jsonb) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '[null]'::jsonb, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', 'null 원소 → invalid_fill'
 );
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '[{"attendee_id": null}]'::jsonb) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '[{"attendee_id": null}]'::jsonb, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', 'match_id 없음 → invalid_fill'
 );
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '[{"match_id": "x", "attendee_id": null}]'::jsonb) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, '[{"match_id": "x", "attendee_id": null}]'::jsonb, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', 'uuid가 아닌 match_id → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', 'x'))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', 'x')), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', 'uuid가 아닌 attendee_id → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.k0'), 'attendee_id', null))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.k0'), 'attendee_id', null)), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '다른 경기의 쿼터 → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m1'), 'attendee_id', current_setting('t.jeong')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m1'), 'attendee_id', current_setting('t.jeong'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '제외자가 벤치였던 쿼터 → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.eul')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.eul'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '그 쿼터 필드 선수로 채우기 → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.gyeong')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.gyeong'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '다른 팀 벤치 선수 → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.nam')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.nam'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '다른 경기 참석자 → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.gap')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.gap'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '제외자 자신 → invalid_fill'
 );
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
        jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.byeong')),
-                         jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.jeong')))) $$,
+                         jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.jeong'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'invalid_fill', '같은 쿼터 두 번 → invalid_fill'
 );
 select is(
@@ -178,7 +178,7 @@ select is(
 select set_config('t.rev', (select draft_rev::text from public.games where id = current_setting('t.g')::uuid), true);
 select lives_ok(
   $$ select public.exclude_attendee(current_setting('t.gap')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.byeong')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.byeong'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   '갑 제외 · 1Q는 병이 채운다'
 );
 select ok(
@@ -222,19 +222,19 @@ select is(
 );
 
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, null) $$,
+  $$ select public.exclude_attendee(current_setting('t.gap')::uuid, null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.gap')::uuid)) $$,
   'P0001', 'already_excluded', '이미 제외됨 → already_excluded'
 );
 -- 정은 필드였던 쿼터가 없으니 어떤 fill도 받지 않는다
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.jeong')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', null))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', null)), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.jeong')::uuid)) $$,
   'P0001', 'invalid_fill', '필드였던 쿼터가 없으면 fill은 invalid_fill'
 );
 
 -- 벤치만 있던 선수: fills null = 채울 자리 없음
 select lives_ok(
-  $$ select public.exclude_attendee(current_setting('t.jeong')::uuid, null) $$,
+  $$ select public.exclude_attendee(current_setting('t.jeong')::uuid, null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.jeong')::uuid)) $$,
   'null fills: 벤치만 있던 정 제외'
 );
 select is(
@@ -244,7 +244,7 @@ select is(
 -- 제외된 사람은 벤치 후보가 아니다
 select throws_ok(
   $$ select public.exclude_attendee(current_setting('t.eul')::uuid,
-       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.jeong')))) $$,
+       jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', current_setting('t.jeong'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.eul')::uuid)) $$,
   'P0001', 'invalid_fill', '제외된 선수로 채우기 → invalid_fill'
 );
 
@@ -252,7 +252,7 @@ select throws_ok(
 select lives_ok(
   $$ select public.exclude_attendee(current_setting('t.eul')::uuid,
        jsonb_build_array(jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', null),
-                         jsonb_build_object('match_id', current_setting('t.m1')))) $$,
+                         jsonb_build_object('match_id', current_setting('t.m1'))), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.eul')::uuid)) $$,
   '비워두기: 을 제외'
 );
 select results_eq(
@@ -281,7 +281,7 @@ select is(
 select lives_ok(
   $$ select public.exclude_attendee(current_setting('t.byeong')::uuid, jsonb_build_array(
        jsonb_build_object('match_id', current_setting('t.m0'), 'attendee_id', null),
-       jsonb_build_object('match_id', current_setting('t.m1'), 'attendee_id', null))) $$,
+       jsonb_build_object('match_id', current_setting('t.m1'), 'attendee_id', null)), (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.byeong')::uuid)) $$,
   'A팀 마지막 선수 제외'
 );
 select lives_ok($$ select public.publish_game(current_setting('t.g')::uuid) $$, 'A팀이 비어도 게시된다');
@@ -306,7 +306,7 @@ select is(
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
 select throws_ok(
-  $$ select public.exclude_attendee(current_setting('t.mu')::uuid, null) $$,
+  $$ select public.exclude_attendee(current_setting('t.mu')::uuid, null, (select g.version from public.games g join public.attendees t on t.game_id = g.id where t.id = current_setting('t.mu')::uuid)) $$,
   '42501', null, 'anon: exclude_attendee 실행 권한 없음'
 );
 

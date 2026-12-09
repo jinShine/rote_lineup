@@ -42,6 +42,8 @@ const base: P = {
   matches: three,
   slots: slotsFor(three),
   draftRev: 3,
+  gameVersion: 0,
+  matchVersions: {},
   publishedRev: 3,
   everPublished: true,
   backHref: "/back",
@@ -85,7 +87,7 @@ describe("LineupEditor 쿼터 삭제", () => {
   });
 
   it("확인 시트(제목·본문·[삭제][취소])를 거쳐 지우고, 앞 쿼터를 고르고 알린다", async () => {
-    deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4, gameVersion: 1 } });
     const user = setup();
     await user.click(screen.getByRole("button", { name: /^2Q/ }));
     await user.click(screen.getByRole("button", { name: "2Q 삭제" }));
@@ -94,7 +96,7 @@ describe("LineupEditor 쿼터 삭제", () => {
     expect(within(confirm).getByRole("button", { name: "취소" })).toBeInTheDocument();
     await user.click(within(confirm).getByRole("button", { name: "삭제" }));
 
-    expect(deleteMatch).toHaveBeenCalledWith("m1");
+    expect(deleteMatch).toHaveBeenCalledWith("m1", 0);
     await waitFor(() => expect(chips()).toHaveLength(2));
     expect(currentChip()).toHaveTextContent("1Q");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -104,11 +106,11 @@ describe("LineupEditor 쿼터 삭제", () => {
   });
 
   it("첫 쿼터를 지우면 같은 자리의 새 1Q를 고른다", async () => {
-    deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4, gameVersion: 1 } });
     const user = setup();
     await user.click(screen.getByRole("button", { name: "1Q 삭제" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "삭제" }));
-    expect(deleteMatch).toHaveBeenCalledWith("m0");
+    expect(deleteMatch).toHaveBeenCalledWith("m0", 0);
     await waitFor(() => expect(chips()).toHaveLength(2));
     expect(currentChip()).toHaveTextContent("1Q");
   });
@@ -134,7 +136,7 @@ describe("LineupEditor 쿼터 삭제", () => {
   });
 
   it("전후반이면 '전반을 삭제할까요?'와 '이 하프 배치도 함께 지워져요'", async () => {
-    deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4, gameVersion: 1 } });
     const two = three.slice(0, 2);
     const user = setup({ periodMode: "half", matches: two, slots: slotsFor(two) });
     await user.click(screen.getByRole("button", { name: "전반 삭제" }));
@@ -186,7 +188,7 @@ describe("LineupEditor 쿼터 추가 알림의 조사", () => {
     ["quarter", 3, "4Q를 추가했어요"],
     ["half", 1, "후반을 추가했어요"],
   ] as const)("%s %i개에서 추가하면 '%s'", async (periodMode, n, message) => {
-    addMatch.mockResolvedValue({ ok: true, data: { match: { id: "mx", home: "A", away: "B" }, slots: [], draftRev: 4 } });
+    addMatch.mockResolvedValue({ ok: true, data: { match: { id: "mx", home: "A", away: "B" }, slots: [], draftRev: 4, gameVersion: 1 } });
     const ms = three.slice(0, n);
     const user = setup({ periodMode, matches: ms, slots: slotsFor(ms) });
     await user.click(screen.getByRole("button", { name: /추가$/ }));

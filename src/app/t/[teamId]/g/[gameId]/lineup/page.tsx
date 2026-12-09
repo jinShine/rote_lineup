@@ -33,7 +33,7 @@ async function Lineup({ params }: { params: Params }) {
   const supabase = await createServerSupabase();
   const { data: game } = await supabase
     .from("games")
-    .select("id, sport, period_mode, format, quarter_minutes, draft_rev, published_rev, published_at")
+    .select("id, sport, period_mode, format, quarter_minutes, draft_rev, version, published_rev, published_at")
     .eq("id", gameId)
     .eq("team_id", teamId)
     .maybeSingle();
@@ -48,7 +48,7 @@ async function Lineup({ params }: { params: Params }) {
       .is("excluded_at", null)
       .not("side_id", "is", null)
       .order("side_order"),
-    supabase.from("matches").select("id, home_side_id, away_side_id").eq("game_id", gameId).order("order_index"),
+    supabase.from("matches").select("id, home_side_id, away_side_id, version").eq("game_id", gameId).order("order_index"),
   ]);
 
   // 추첨 전이면 팀 추첨부터
@@ -69,6 +69,9 @@ async function Lineup({ params }: { params: Params }) {
     const away = labelOf.get(m.away_side_id);
     return home && away ? [{ id: m.id, home, away }] : [];
   });
+
+  // 낙관적 잠금 version(§9.10). 저장할 때 함께 보낸다
+  const matchVersions: Record<string, number> = Object.fromEntries((matchRows ?? []).map((m) => [m.id, m.version]));
 
   const slots: Record<string, Slot[]> = Object.fromEntries(matches.map((m) => [m.id, [] as Slot[]]));
   if (matches.length > 0) {
@@ -101,6 +104,8 @@ async function Lineup({ params }: { params: Params }) {
       matches={matches}
       slots={slots}
       draftRev={game.draft_rev}
+      gameVersion={game.version}
+      matchVersions={matchVersions}
       publishedRev={game.published_rev}
       everPublished={game.published_at !== null}
       backHref={drawHref}

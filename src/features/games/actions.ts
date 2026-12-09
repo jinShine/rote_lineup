@@ -11,6 +11,7 @@ import type { TeamLabel } from "@/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_RANGE } from "@/lib/game/periods";
 import { checkBundles, previewBundle } from "@/lib/game/bundles";
 import { broadcastPublished } from "@/lib/realtime";
+import type { Stale, Versioned } from "@/lib/game/lineupVersions";
 
 export type GameSetupInput = {
   startsAt: string;
@@ -353,24 +354,63 @@ const isSlot = (s: unknown): s is Slot => {
   );
 };
 
-// 드래그·교체·포지션 변경으로 바뀐 행만 저장한다. RPC가 선수·팀·값 범위를 다시 검사한다
-export async function saveSlots(matchId: string, slots: Slot[]): Promise<ActionResult<{ draftRev: number }>> {
-  if (!UUID_RE.test(matchId) || !Array.isArray(slots) || slots.length === 0 || slots.length > SLOTS_MAX) {
+const isVersion = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
+
+// stale 실패에 붙일 정보: 마지막으로 바꾼 멤버 이름과 지금 서버 version(쿼터면 쿼터 version, 아니면 경기 version)
+async function staleOf(supabase: Supa, target: { game: string } | { match: string }): Promise<Stale> {
+  let gameId: string | null = "game" in target ? target.game : null;
+  let version: number | null = null;
+  if ("match" in target) {
+    const { data: m } = await supabase.from("matches").select("game_id, version").eq("id", target.match).maybeSingle();
+    gameId = m?.game_id ?? null;
+    version = m?.version ?? null;
+  }
+  const { data: g } = gameId
+    ? await supabase.from("games").select("version, last_editor_name").eq("id", gameId).maybeSingle()
+    : { data: null };
+  if ("game" in target) version = g?.version ?? null;
+  return { ok: false, reason: "stale", editor: g?.last_editor_name ?? null, version };
+}
+
+async function readDraftRev(supabase: Supa, gameId: string | null | undefined): Promise<number> {
+  if (!gameId) return 0;
+  const { data: g } = await supabase.from("games").select("draft_rev").eq("id", gameId).maybeSingle();
+  return g?.draft_rev ?? 0;
+}
+
+// 드래그·교체·포지션 변경으로 바뀐 행만 저장한다. RPC가 선수·팀·값 범위를 다시 검사한다.
+// version: 화면이 알고 있는 그 쿼터 version. 다르면 stale. 성공하면 새 쿼터 version을 돌려준다
+export async function saveSlots(
+  matchId: string,
+  slots: Slot[],
+  version: number,
+): Promise<Versioned<{ draftRev: number; version: number }>> {
+  if (!UUID_RE.test(matchId) || !Array.isArray(slots) || slots.length === 0 || slots.length > SLOTS_MAX || !isVersion(version)) {
     return { ok: false, reason: "invalid_input" };
   }
   if (!slots.every(isSlot)) return { ok: false, reason: "invalid_slot" };
   const supabase = await createServerSupabase();
-  const { data, error } = await supabase.rpc("save_slots", { p_match: matchId, p_slots: slots.map(toRpcSlot) });
-  if (error) return { ok: false, reason: rpcReason(error) };
-  return { ok: true, data: { draftRev: data as number } };
+  const { data, error } = await supabase.rpc("save_slots", { p_match: matchId, p_slots: slots.map(toRpcSlot), p_version: version });
+  if (error) {
+    const reason = rpcReason(error);
+    return reason === "stale" ? staleOf(supabase, { match: matchId }) : { ok: false, reason };
+  }
+  // RPC는 새 쿼터 version을 돌려주므로 draft_rev(게시 바)는 경기에서 한 번 더 읽는다
+  const { data: m } = await supabase.from("matches").select("games(draft_rev)").eq("id", matchId).maybeSingle();
+  const draftRev = (m?.games as { draft_rev?: number } | null)?.draft_rev ?? 0;
+  return { ok: true, data: { draftRev, version: data as number } };
 }
 
-export type AddedMatch = { match: { id: string; home: TeamLabel; away: TeamLabel }; slots: Slot[]; draftRev: number };
+// 경기 version을 검사하는 작업(쿼터 추가·삭제·순서·제외)의 성공 결과: 새 draft_rev와 새 경기 version
+type GameWrite = { draftRev: number; gameVersion: number };
 
-// 맨 뒤에 쿼터를 붙인다. 대진(pairingAt)과 기본 배치(출전 회차에 따른 벤치 순환)는 DB 상태로 여기서 계산한다
-export async function addMatch(gameId: string): Promise<ActionResult<AddedMatch>> {
+export type AddedMatch = { match: { id: string; home: TeamLabel; away: TeamLabel }; slots: Slot[] } & GameWrite;
+
+// 맨 뒤에 쿼터를 붙인다. 대진(pairingAt)과 기본 배치(출전 회차에 따른 벤치 순환)는 DB 상태로 여기서 계산한다.
+// gameVersion: 화면이 알고 있는 경기 version. 다르면 stale
+export async function addMatch(gameId: string, gameVersion: number): Promise<Versioned<AddedMatch>> {
   const fail = (reason: string): ActionResult<AddedMatch> => ({ ok: false, reason });
-  if (!UUID_RE.test(gameId)) return fail("invalid_input");
+  if (!UUID_RE.test(gameId) || !isVersion(gameVersion)) return fail("invalid_input");
 
   const supabase = await createServerSupabase();
   const frame = await readGameFrame(supabase, gameId);
@@ -399,35 +439,54 @@ export async function addMatch(gameId: string): Promise<ActionResult<AddedMatch>
     p_home: home,
     p_away: away,
     p_slots: slots.map(toRpcSlot),
+    p_game_version: gameVersion,
   });
-  if (error || !matchId) return fail(error ? rpcReason(error) : "unknown");
-
-  const { data: g } = await supabase.from("games").select("draft_rev").eq("id", gameId).maybeSingle();
-  return { ok: true, data: { match: { id: matchId as string, home, away }, slots, draftRev: g?.draft_rev ?? 0 } };
+  if (error || !matchId) {
+    const reason = error ? rpcReason(error) : "unknown";
+    return reason === "stale" ? staleOf(supabase, { game: gameId }) : fail(reason);
+  }
+  // 성공하면 경기 version은 보낸 값 + 1이다(새 쿼터 version은 0)
+  const draftRev = await readDraftRev(supabase, gameId);
+  return { ok: true, data: { match: { id: matchId as string, home, away }, slots, draftRev, gameVersion: gameVersion + 1 } };
 }
 
-// 쿼터 하나를 지운다(배치도 함께). 쿼터가 하나뿐이면 last_match. 새 draft_rev를 돌려준다
-export async function deleteMatch(matchId: string): Promise<ActionResult<{ draftRev: number }>> {
-  if (!UUID_RE.test(matchId)) return { ok: false, reason: "invalid_input" };
+// 쿼터 하나를 지운다(배치도 함께). 쿼터가 하나뿐이면 last_match
+export async function deleteMatch(matchId: string, gameVersion: number): Promise<Versioned<GameWrite>> {
+  if (!UUID_RE.test(matchId) || !isVersion(gameVersion)) return { ok: false, reason: "invalid_input" };
   const supabase = await createServerSupabase();
   const { data: m } = await supabase.from("matches").select("game_id").eq("id", matchId).maybeSingle();
-  const { error } = await supabase.rpc("delete_match", { p_match: matchId });
-  if (error) return { ok: false, reason: rpcReason(error) };
-  const { data: g } = m ? await supabase.from("games").select("draft_rev").eq("id", m.game_id).maybeSingle() : { data: null };
-  return { ok: true, data: { draftRev: g?.draft_rev ?? 0 } };
+  const { error } = await supabase.rpc("delete_match", { p_match: matchId, p_game_version: gameVersion });
+  if (error) {
+    const reason = rpcReason(error);
+    return reason === "stale" && m ? staleOf(supabase, { game: m.game_id }) : { ok: false, reason };
+  }
+  return { ok: true, data: { draftRev: await readDraftRev(supabase, m?.game_id), gameVersion: gameVersion + 1 } };
 }
 
-// 쿼터 순서를 바꾼다(matchIds = 이 경기 쿼터 id의 새 순서). 배치는 쿼터와 함께 움직인다. 새 draft_rev를 돌려준다
-export async function reorderMatches(gameId: string, matchIds: string[]): Promise<ActionResult<{ draftRev: number }>> {
-  if (!UUID_RE.test(gameId)) return { ok: false, reason: "invalid_input" };
+// 쿼터 순서를 바꾼다(matchIds = 이 경기 쿼터 id의 새 순서). 배치는 쿼터와 함께 움직인다.
+// 순서가 바뀌면 모든 쿼터 version이 하나씩 오른다(bumped). 순서가 그대로면 아무것도 오르지 않는다
+export async function reorderMatches(
+  gameId: string,
+  matchIds: string[],
+  gameVersion: number,
+): Promise<Versioned<GameWrite & { bumped: string[] }>> {
+  if (!UUID_RE.test(gameId) || !isVersion(gameVersion)) return { ok: false, reason: "invalid_input" };
   if (!Array.isArray(matchIds) || matchIds.length === 0 || !matchIds.every((id) => typeof id === "string" && UUID_RE.test(id))) {
     return { ok: false, reason: "invalid_order" };
   }
   const supabase = await createServerSupabase();
-  const { error } = await supabase.rpc("reorder_matches", { p_game: gameId, p_match_ids: matchIds });
-  if (error) return { ok: false, reason: rpcReason(error) };
-  const { data: g } = await supabase.from("games").select("draft_rev").eq("id", gameId).maybeSingle();
-  return { ok: true, data: { draftRev: g?.draft_rev ?? 0 } };
+  const { data, error } = await supabase.rpc("reorder_matches", {
+    p_game: gameId,
+    p_match_ids: matchIds,
+    p_game_version: gameVersion,
+  });
+  if (error) {
+    const reason = rpcReason(error);
+    return reason === "stale" ? staleOf(supabase, { game: gameId }) : { ok: false, reason };
+  }
+  const next = data as number;
+  const draftRev = await readDraftRev(supabase, gameId);
+  return { ok: true, data: { draftRev, gameVersion: next, bumped: next > gameVersion ? matchIds : [] } };
 }
 
 // 추첨 뒤 선수 제외(스펙 §9.2). fills: 제외자가 필드였던 쿼터마다 채울 같은 팀 벤치 선수(null이면 비워둔다).
@@ -435,8 +494,11 @@ export async function reorderMatches(gameId: string, matchIds: string[]): Promis
 export async function excludeAttendee(
   attendeeId: string,
   fills: { matchId: string; attendeeId: string | null }[],
-): Promise<ActionResult<{ draftRev: number }>> {
-  if (!UUID_RE.test(attendeeId) || !Array.isArray(fills) || fills.length > MATCHES_MAX) return { ok: false, reason: "invalid_input" };
+  gameVersion: number,
+): Promise<Versioned<GameWrite & { bumped: string[] }>> {
+  if (!UUID_RE.test(attendeeId) || !Array.isArray(fills) || fills.length > MATCHES_MAX || !isVersion(gameVersion)) {
+    return { ok: false, reason: "invalid_input" };
+  }
   const valid = fills.every(
     (f) =>
       !!f &&
@@ -448,19 +510,26 @@ export async function excludeAttendee(
   if (!valid) return { ok: false, reason: "invalid_fill" };
   const supabase = await createServerSupabase();
   const { data: a } = await supabase.from("attendees").select("game_id").eq("id", attendeeId).maybeSingle();
-  const { error } = await supabase.rpc("exclude_attendee", {
+  const { data, error } = await supabase.rpc("exclude_attendee", {
     p_attendee: attendeeId,
     p_fills: fills.map((f) => ({ match_id: f.matchId, attendee_id: f.attendeeId })),
+    p_game_version: gameVersion,
   });
-  if (error) return { ok: false, reason: rpcReason(error) };
-  const { data: g } = a ? await supabase.from("games").select("draft_rev").eq("id", a.game_id).maybeSingle() : { data: null };
-  return { ok: true, data: { draftRev: g?.draft_rev ?? 0 } };
+  if (error) {
+    const reason = rpcReason(error);
+    return reason === "stale" && a ? staleOf(supabase, { game: a.game_id }) : { ok: false, reason };
+  }
+  // 제외자가 있던 쿼터는 version이 하나씩 올랐다
+  const draftRev = await readDraftRev(supabase, a?.game_id);
+  return { ok: true, data: { draftRev, gameVersion: gameVersion + 1, bumped: (data as string[] | null) ?? [] } };
 }
 
-// 각 팀이 이 쿼터 전에 마지막으로 뛴 쿼터의 배치를 복사한다. 두 팀 다 이전 쿼터가 없으면 nothing_to_copy
-export async function copyPrevious(matchId: string): Promise<ActionResult<{ slots: Slot[]; draftRev: number }>> {
-  const fail = (reason: string): ActionResult<{ slots: Slot[]; draftRev: number }> => ({ ok: false, reason });
-  if (!UUID_RE.test(matchId)) return fail("invalid_input");
+// 각 팀이 이 쿼터 전에 마지막으로 뛴 쿼터의 배치를 복사한다. 두 팀 다 이전 쿼터가 없으면 nothing_to_copy.
+// 이 쿼터 배치만 바꾸므로 쿼터 version(save_slots)으로 검사한다
+type Copied = { slots: Slot[]; draftRev: number; version: number };
+export async function copyPrevious(matchId: string, version: number): Promise<Versioned<Copied>> {
+  const fail = (reason: string): ActionResult<Copied> => ({ ok: false, reason });
+  if (!UUID_RE.test(matchId) || !isVersion(version)) return fail("invalid_input");
 
   const supabase = await createServerSupabase();
   const { data: cur } = await supabase
@@ -511,12 +580,19 @@ export async function copyPrevious(matchId: string): Promise<ActionResult<{ slot
   }
   if (changed.length === 0) return fail("nothing_to_copy");
 
-  const { data: rev, error } = await supabase.rpc("save_slots", { p_match: matchId, p_slots: changed.map(toRpcSlot) });
-  if (error) return fail(rpcReason(error));
+  const { data: next, error } = await supabase.rpc("save_slots", {
+    p_match: matchId,
+    p_slots: changed.map(toRpcSlot),
+    p_version: version,
+  });
+  if (error) {
+    const reason = rpcReason(error);
+    return reason === "stale" ? staleOf(supabase, { match: matchId }) : fail(reason);
+  }
 
   const byId = new Map(changed.map((c) => [c.attendeeId, c]));
   const slots = current.map(toSlot).map((s) => byId.get(s.attendeeId) ?? s);
-  return { ok: true, data: { slots, draftRev: rev as number } };
+  return { ok: true, data: { slots, draftRev: await readDraftRev(supabase, cur.game_id), version: next as number } };
 }
 
 // ───────── 경기 설정 ─────────

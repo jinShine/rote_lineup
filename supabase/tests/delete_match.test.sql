@@ -52,28 +52,28 @@ end $$;
 set local role authenticated;
 set local request.jwt.claims = '{"role":"authenticated"}';
 select throws_ok(
-  $$ select public.delete_match(current_setting('t.m1')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m1')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m1')::uuid)) $$,
   'P0001', 'not_authenticated', '로그인 없이 delete_match → not_authenticated'
 );
 
 -- 없는 쿼터
 set local request.jwt.claims = '{"sub":"dddddddd-0000-0000-0000-000000000001","role":"authenticated"}';
 select throws_ok(
-  $$ select public.delete_match(gen_random_uuid()) $$,
+  $$ select public.delete_match(gen_random_uuid(), (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = gen_random_uuid())) $$,
   'P0001', 'not_found', '없는 쿼터 → not_found'
 );
 
 -- outsider
 set local request.jwt.claims = '{"sub":"dddddddd-0000-0000-0000-000000000003","role":"authenticated"}';
 select throws_ok(
-  $$ select public.delete_match(current_setting('t.m1')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m1')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m1')::uuid)) $$,
   'P0001', 'not_member', 'outsider: delete_match → not_member'
 );
 
 -- 마지막 쿼터
 set local request.jwt.claims = '{"sub":"dddddddd-0000-0000-0000-000000000001","role":"authenticated"}';
 select throws_ok(
-  $$ select public.delete_match(current_setting('t.hm')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.hm')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.hm')::uuid)) $$,
   'P0001', 'last_match', '쿼터가 하나뿐이면 → last_match'
 );
 select is(
@@ -84,7 +84,7 @@ select is(
 -- 성공: 가운데 쿼터(order 1)
 select set_config('t.rev', (select draft_rev::text from public.games where id = current_setting('t.g')::uuid), true);
 select lives_ok(
-  $$ select public.delete_match(current_setting('t.m1')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m1')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m1')::uuid)) $$,
   'member: 가운데 쿼터 삭제'
 );
 select results_eq(
@@ -121,13 +121,13 @@ select is(
 
 -- 이미 지운 쿼터
 select throws_ok(
-  $$ select public.delete_match(current_setting('t.m1')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m1')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m1')::uuid)) $$,
   'P0001', 'not_found', '이미 지운 쿼터 → not_found'
 );
 
 -- 첫 쿼터를 지우면 다음 쿼터가 0번이 된다. 남은 하나는 지울 수 없다
 select lives_ok(
-  $$ select public.delete_match(current_setting('t.m0')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m0')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m0')::uuid)) $$,
   'member: 첫 쿼터 삭제'
 );
 select results_eq(
@@ -136,7 +136,7 @@ select results_eq(
   '첫 쿼터를 지우면 남은 쿼터가 0번'
 );
 select throws_ok(
-  $$ select public.delete_match(current_setting('t.m2')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m2')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m2')::uuid)) $$,
   'P0001', 'last_match', '남은 쿼터 하나 → last_match'
 );
 
@@ -144,7 +144,7 @@ select throws_ok(
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
 select throws_ok(
-  $$ select public.delete_match(current_setting('t.m2')::uuid) $$,
+  $$ select public.delete_match(current_setting('t.m2')::uuid, (select g.version from public.games g join public.matches m on m.game_id = g.id where m.id = current_setting('t.m2')::uuid)) $$,
   '42501', null, 'anon: delete_match 실행 권한 없음'
 );
 

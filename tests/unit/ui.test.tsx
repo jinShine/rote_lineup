@@ -87,6 +87,25 @@ describe("Toast", () => {
     expect(screen.queryByText("저장했어요")).toBeNull();
     vi.useRealTimers();
   });
+  it("버튼이 있는 토스트: 44px 버튼을 누르면 토스트를 닫고 동작을 부른다. 누를 시간을 더 준다", () => {
+    vi.useFakeTimers();
+    const onClick = vi.fn();
+    function Trigger() {
+      const toast = useToast();
+      return <button onClick={() => toast("방금 박서진님이 바꿨어요", { action: { label: "다시 적용", onClick } })}>go</button>;
+    }
+    render(<ToastProvider><Trigger /></ToastProvider>);
+    fireEvent.click(screen.getByText("go"));
+    const action = screen.getByRole("button", { name: "다시 적용" });
+    expect(action.className).toContain("min-h-11");
+    expect(screen.getByRole("status")).toHaveTextContent("방금 박서진님이 바꿨어요");
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(screen.getByRole("button", { name: "다시 적용" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "다시 적용" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("방금 박서진님이 바꿨어요")).toBeNull();
+    vi.useRealTimers();
+  });
 });
 
 describe("기본 컴포넌트", () => {

@@ -24,6 +24,7 @@ import { dismissLineupHint, useLineupHintDismissed } from "@/lib/game/lineupHint
 import { periodLabel, withObject } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
 import { useServerRev } from "@/lib/game/useServerRev";
+import { isStale, REAPPLY, staleCopy, useLineupVersions, type Stale } from "@/lib/game/lineupVersions";
 import type { TeamLabel } from "@/lib/teamColors";
 
 type Props = {
@@ -39,6 +40,9 @@ type Props = {
   slots: Record<string, Slot[]>;
   // 서버 리비전(games.draft_rev). 바뀌면 쿼터·배치를 서버 값으로 다시 맞춘다
   draftRev: number;
+  // 낙관적 잠금 version(§9.10): 경기(games.version)와 쿼터별(matches.version)
+  gameVersion: number;
+  matchVersions: Record<string, number>;
   publishedRev: number;
   everPublished: boolean;
   backHref: string;
@@ -49,6 +53,16 @@ type Props = {
 
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
 type Op = { matchId: string; rows: Slot[] };
+
+// [다시 적용]으로 다시 부르는 작업들(replay = true)
+type Handlers = {
+  run: (op: Op, replay?: boolean) => Promise<boolean>;
+  copyTo: (matchId: string, replay?: boolean) => Promise<void>;
+  onAdd: (replay?: boolean) => Promise<void>;
+  deleteById: (id: string, replay?: boolean) => Promise<void>;
+  onReorder: (ids: string[], replay?: boolean) => Promise<string | null>;
+  exclude: (id: string, name: string, fills: ExcludeFill[], replay?: boolean) => Promise<void>;
+};
 
 // 다시 보내도 성공할 수 없는 실패(다른 사람이 다시 추첨해 선수·쿼터가 바뀐 경우 등).
 // [다시 시도] 대신 서버 값을 다시 받는다
@@ -108,7 +122,9 @@ export function LineupEditor(props: Props) {
   }, []);
   const failedOp = useRef<Op | null>(null);
   const hintDismissed = useLineupHintDismissed();
+  const versions = useLineupVersions(props.gameVersion, props.matchVersions);
   useServerRev(props.draftRev, () => {
+    versions.resync(props.gameVersion, props.matchVersions);
     setAttendees(props.attendees);
     setMatches(props.matches);
     setSlots(props.slots);
@@ -159,17 +175,35 @@ export function LineupEditor(props: Props) {
   };
   const bumpRev = (rev: number) => setDraftRev((r) => Math.max(r, rev));
 
-  // 낙관적으로 바로 그리고 저장한다. 실패하면 그 작업만 되돌리고 [다시 시도]에 남긴다. 저장됐는지 돌려준다
-  const run = async (op: Op): Promise<boolean> => {
+  // 다른 멤버가 먼저 바꿨다(stale): 서버 값을 다시 받고 "방금 OO님이 바꿨어요" + [다시 적용].
+  // [다시 적용]은 같은 변경을 새 version으로 한 번만 다시 보낸다(그것도 실패하면 보통 실패 문구)
+  const conflict = (res: Stale, reapply: () => void) => {
+    router.refresh();
+    toast(staleCopy(res.editor), { action: { label: REAPPLY, onClick: reapply } });
+  };
+  // 토스트의 [다시 적용]은 나중에 눌리므로 그때의 최신 핸들러를 부른다(옛 렌더의 쿼터 목록을 쓰지 않도록)
+  const latest = useRef<Handlers | null>(null);
+
+  // 낙관적으로 바로 그리고 저장한다. 실패하면 그 작업만 되돌리고 [다시 시도]에 남긴다. 저장됐는지 돌려준다.
+  // replay: [다시 적용]으로 다시 보내는 중(또 stale이면 보통 실패 문구)
+  const run = async (op: Op, replay = false): Promise<boolean> => {
     const before = (slots[op.matchId] ?? []).filter((s) => op.rows.some((r) => r.attendeeId === s.attendeeId));
     setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], op.rows) }));
     begin();
-    const res = await saveSlots(op.matchId, op.rows);
+    // 저장은 한 줄로 보낸다: 앞 저장의 새 version을 받은 뒤 그 값으로 보낸다
+    const res = await versions.enqueue((v) => saveSlots(op.matchId, op.rows, v.matches[op.matchId] ?? 0));
     if (res.ok) {
       bumpRev(res.data.draftRev);
+      versions.setMatch(op.matchId, res.data.version);
     } else {
       setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], before) }));
-      if (STALE_REASONS.has(res.reason)) {
+      if (isStale(res)) {
+        versions.setMatch(op.matchId, res.version);
+        if (replay) {
+          toast(SAVE_FAILED);
+          router.refresh();
+        } else conflict(res, () => void latest.current?.run(op, true));
+      } else if (STALE_REASONS.has(res.reason)) {
         // 화면이 서버와 어긋났다. 다시 시도하지 않고 서버 값을 받아 draftRev로 다시 맞춘다
         toast(SAVE_FAILED);
         router.refresh();
@@ -228,53 +262,68 @@ export function LineupEditor(props: Props) {
     void run({ matchId: match.id, rows: [{ ...sheetSlot, pos }] });
   };
 
-  const onCopy = async () => {
-    if (!match || busy) return;
+  // 쿼터(id)에 이전 배치를 복사한다(쿼터 version 검사)
+  const copyTo = async (matchId: string, replay = false) => {
+    if (busy) return;
     setBusy(true);
     begin();
-    const res = await copyPrevious(match.id);
+    const res = await versions.enqueue((v) => copyPrevious(matchId, v.matches[matchId] ?? 0));
     if (res.ok) {
-      setSlots((prev) => ({ ...prev, [match.id]: res.data.slots }));
+      setSlots((prev) => ({ ...prev, [matchId]: res.data.slots }));
       bumpRev(res.data.draftRev);
+      versions.setMatch(matchId, res.data.version);
       toast("이전 배치를 복사했어요");
+    } else if (isStale(res) && !replay) {
+      versions.setMatch(matchId, res.version);
+      conflict(res, () => void latest.current?.copyTo(matchId, true));
     } else {
       toast(res.reason === "nothing_to_copy" ? reasonCopy("nothing_to_copy") : SAVE_FAILED);
+      if (res.reason === "stale") router.refresh();
     }
     end();
     setBusy(false);
   };
+  const onCopy = () => {
+    if (match) void copyTo(match.id);
+  };
 
-  const onAdd = async () => {
+  const onAdd = async (replay = false) => {
     if (busy) return;
     setBusy(true);
     begin();
-    const res = await addMatch(gameId);
+    const res = await versions.enqueue((v) => addMatch(gameId, v.game));
     if (res.ok) {
-      const { match: m, slots: s, draftRev: rev } = res.data;
+      const { match: m, slots: s, draftRev: rev, gameVersion } = res.data;
       const index = matches.length;
+      versions.setGame(gameVersion);
+      versions.setMatch(m.id, 0);
       setMatches((prev) => [...prev, m]);
       setSlots((prev) => ({ ...prev, [m.id]: s }));
       setCur(index);
       setViewPref(null);
       bumpRev(rev);
       toast(`${withObject(period(index, index + 1))} 추가했어요`);
+    } else if (isStale(res) && !replay) {
+      versions.setGame(res.version);
+      conflict(res, () => void latest.current?.onAdd(true));
     } else {
       toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches") : SAVE_FAILED);
+      if (res.reason === "stale") router.refresh();
     }
     end();
     setBusy(false);
   };
 
-  // 지금 고른 쿼터를 지운다. 성공하면 앞 쿼터(첫 쿼터였으면 같은 자리의 새 쿼터)를 고른다
-  const onDelete = async () => {
-    if (!match || busy) return;
-    const index = cur;
+  // 쿼터(id)를 지운다. 성공하면 앞 쿼터(첫 쿼터였으면 같은 자리의 새 쿼터)를 고른다
+  const deleteById = async (id: string, replay = false) => {
+    if (busy) return;
+    const index = Math.max(0, matches.findIndex((m) => m.id === id));
     const label = period(index);
-    const id = match.id;
     setBusy(true);
     begin();
-    const res = await deleteMatch(id);
+    const res = await versions.enqueue((v) => deleteMatch(id, v.game));
     if (res.ok) {
+      versions.setGame(res.data.gameVersion);
       setMatches((prev) => prev.filter((m) => m.id !== id));
       setSlots((prev) => {
         const next = { ...prev };
@@ -285,6 +334,9 @@ export function LineupEditor(props: Props) {
       setViewPref(null);
       bumpRev(res.data.draftRev);
       toast(`${withObject(label)} 삭제했어요`);
+    } else if (isStale(res) && !replay) {
+      versions.setGame(res.version);
+      conflict(res, () => void latest.current?.deleteById(id, true));
     } else {
       toast(res.reason === "last_match" ? LAST_MATCH : DELETE_FAILED);
       // 다른 사람이 먼저 지웠거나 쿼터가 바뀌었다. 서버 값을 다시 받는다
@@ -294,28 +346,41 @@ export function LineupEditor(props: Props) {
     end();
     setBusy(false);
   };
+  const onDelete = () => {
+    if (match) void deleteById(match.id);
+  };
 
   // 쿼터 순서를 바꾼다. 배치는 쿼터(id)에 붙어 함께 움직이고, 고른 쿼터도 id로 계속 고른다.
   // 실패 문구를 돌려주면 시트에 보여준다(null이면 성공 또는 시트를 닫은 경우)
-  const onReorder = async (ids: string[]): Promise<string | null> => {
+  const onReorder = async (ids: string[], replay = false): Promise<string | null> => {
     // 시트가 busy 동안 [저장]을 막는다(여기는 겹친 호출만 막는 안전장치)
     if (busy) return reasonCopy("unknown", { fallback: SAVE_FAILED });
     const selected = match?.id;
     setBusy(true);
     begin();
-    const res = await reorderMatches(gameId, ids);
+    const res = await versions.enqueue((v) => reorderMatches(gameId, ids, v.game));
     let message: string | null = null;
     if (res.ok) {
+      versions.setGame(res.data.gameVersion);
+      versions.bumpMatches(res.data.bumped);
       const byId = new Map(matches.map((m) => [m.id, m]));
       setMatches(ids.flatMap((id) => byId.get(id) ?? []));
       if (selected) setCur(Math.max(0, ids.indexOf(selected)));
       bumpRev(res.data.draftRev);
       setOrderOpen(false);
       toast("대진 순서를 바꿨어요");
+    } else if (isStale(res) && !replay) {
+      versions.setGame(res.version);
+      setOrderOpen(false);
+      conflict(res, () => void latest.current?.onReorder(ids, true));
     } else if (res.reason === "invalid_order" || res.reason === "not_found") {
       // 다른 사람이 쿼터를 더하거나 지웠다. 시트를 닫고 서버 값을 다시 받는다
       setOrderOpen(false);
       toast(reasonCopy("invalid_order"));
+      router.refresh();
+    } else if (replay) {
+      // [다시 적용]은 시트 밖에서 보내므로 실패 문구를 토스트로 보인다
+      toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
       router.refresh();
     } else {
       message = reasonCopy(res.reason, { fallback: SAVE_FAILED });
@@ -327,25 +392,37 @@ export function LineupEditor(props: Props) {
 
   // 추첨 뒤 선수 제외. 성공하면 모든 쿼터에서 그 선수를 빼고 고른 벤치 선수를 빈자리로 올린다(고른 쿼터는 그대로)
   const excludeInfo = excludeFor ? info.get(excludeFor) : undefined;
-  const onExclude = async (fills: ExcludeFill[]) => {
-    if (!excludeInfo || busy) return;
-    const { id, name } = excludeInfo;
+  const exclude = async (id: string, name: string, fills: ExcludeFill[], replay = false) => {
+    if (busy) return;
     setBusy(true);
     begin();
-    const res = await excludeAttendee(id, fills);
+    const res = await versions.enqueue((v) => excludeAttendee(id, fills, v.game));
     if (res.ok) {
+      versions.setGame(res.data.gameVersion);
+      versions.bumpMatches(res.data.bumped);
       setSlots((prev) => applyExclusion(prev, id, fills));
       setAttendees((prev) => prev.filter((a) => a.id !== id));
       bumpRev(res.data.draftRev);
       toast(`${name}님을 제외했어요`);
+    } else if (isStale(res) && !replay) {
+      versions.setGame(res.version);
+      conflict(res, () => void latest.current?.exclude(id, name, fills, true));
     } else {
       toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
-      if (EXCLUDE_STALE.has(res.reason)) router.refresh();
+      if (res.reason === "stale" || EXCLUDE_STALE.has(res.reason)) router.refresh();
     }
     setExcludeFor(null);
     end();
     setBusy(false);
   };
+  const onExclude = (fills: ExcludeFill[]) => {
+    if (excludeInfo) void exclude(excludeInfo.id, excludeInfo.name, fills);
+  };
+
+  // [다시 적용]이 부를 최신 핸들러
+  useEffect(() => {
+    latest.current = { run, copyTo, onAdd, deleteById, onReorder, exclude };
+  });
 
   const onPublish = async () => {
     // 저장 중이거나 실패한 편집이 있으면 게시하지 않는다(게시본이 화면과 달라진다)
@@ -390,7 +467,7 @@ export function LineupEditor(props: Props) {
             setCur(i);
             setViewPref(null);
           }}
-          onAdd={onAdd}
+          onAdd={() => void onAdd()}
           adding={busy}
         />
 
@@ -540,7 +617,7 @@ export function LineupEditor(props: Props) {
           rows={excludeRows(excludeInfo.id, attendees, matches, slots, (i) => period(i))}
           busy={busy || save === "saving"}
           onClose={() => setExcludeFor(null)}
-          onSubmit={(fills) => void onExclude(fills)}
+          onSubmit={onExclude}
         />
       )}
     </>

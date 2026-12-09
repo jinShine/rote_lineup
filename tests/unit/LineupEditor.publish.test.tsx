@@ -34,6 +34,8 @@ const base: P = {
     ],
   },
   draftRev: 4,
+  gameVersion: 0,
+  matchVersions: {},
   publishedRev: 0,
   everPublished: false,
   backHref: "/back",

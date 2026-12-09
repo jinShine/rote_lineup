@@ -52,14 +52,14 @@ set local role authenticated;
 set local request.jwt.claims = '{"role":"authenticated"}';
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[]) $$,
+       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'not_authenticated', '로그인 없이 reorder_matches → not_authenticated'
 );
 
 -- 없는 경기
 set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000001","role":"authenticated"}';
 select throws_ok(
-  $$ select public.reorder_matches(gen_random_uuid(), array[current_setting('t.m0')]::uuid[]) $$,
+  $$ select public.reorder_matches(gen_random_uuid(), array[current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = gen_random_uuid())) $$,
   'P0001', 'not_found', '없는 경기 → not_found'
 );
 
@@ -67,7 +67,7 @@ select throws_ok(
 set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000003","role":"authenticated"}';
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[]) $$,
+       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'not_member', 'outsider: reorder_matches → not_member'
 );
 
@@ -75,35 +75,35 @@ select throws_ok(
 set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000001","role":"authenticated"}';
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m1'), current_setting('t.m0')]::uuid[]) $$,
+       array[current_setting('t.m1'), current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', '쿼터가 빠졌으면 → invalid_order'
 );
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m0'), current_setting('t.m0'), current_setting('t.m1')]::uuid[]) $$,
+       array[current_setting('t.m0'), current_setting('t.m0'), current_setting('t.m1')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', '같은 쿼터가 두 번이면 → invalid_order'
 );
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0'), current_setting('t.m0')]::uuid[]) $$,
+       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0'), current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', '모두 있어도 중복이 섞이면 → invalid_order'
 );
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m0'), current_setting('t.m1'), current_setting('t.k0')]::uuid[]) $$,
+       array[current_setting('t.m0'), current_setting('t.m1'), current_setting('t.k0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', '다른 경기의 쿼터 id → invalid_order'
 );
 select throws_ok(
-  $$ select public.reorder_matches(current_setting('t.g')::uuid, null) $$,
+  $$ select public.reorder_matches(current_setting('t.g')::uuid, null, (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', 'null 배열 → invalid_order'
 );
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m0'), current_setting('t.m1'), null]::uuid[]) $$,
+       array[current_setting('t.m0'), current_setting('t.m1'), null]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', 'null 원소 → invalid_order'
 );
 select throws_ok(
-  $$ select public.reorder_matches(current_setting('t.g')::uuid, '{}'::uuid[]) $$,
+  $$ select public.reorder_matches(current_setting('t.g')::uuid, '{}'::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'P0001', 'invalid_order', '빈 배열 → invalid_order'
 );
 select results_eq(
@@ -116,7 +116,7 @@ select results_eq(
 select set_config('t.rev', (select draft_rev::text from public.games where id = current_setting('t.g')::uuid), true);
 select lives_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[]) $$,
+       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   'member: 추첨 뒤 1Q ↔ 3Q'
 );
 select results_eq(
@@ -155,7 +155,7 @@ select results_eq(
 -- 같은 순서로 다시 보내도 된다(order_index는 그대로)
 select lives_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[]) $$,
+       array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   '같은 순서를 다시 보내도 된다'
 );
 select is(
@@ -173,7 +173,7 @@ set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
 select throws_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
-       array[current_setting('t.m0'), current_setting('t.m1'), current_setting('t.m2')]::uuid[]) $$,
+       array[current_setting('t.m0'), current_setting('t.m1'), current_setting('t.m2')]::uuid[], (select g.version from public.games g where g.id = current_setting('t.g')::uuid)) $$,
   '42501', null, 'anon: reorder_matches 실행 권한 없음'
 );
 

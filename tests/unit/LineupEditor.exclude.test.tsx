@@ -42,6 +42,8 @@ const base: P = {
   matches,
   slots: { m0: [field("a1", "GK", 50), bench("a2"), field("b1", "FW", 40)], m1: [field("a1", "FW", 30), field("a2", "GK", 50), field("b1", "FW", 40)] },
   draftRev: 3,
+  gameVersion: 0,
+  matchVersions: {},
   publishedRev: 3,
   everPublished: true,
   backHref: "/back",
@@ -74,7 +76,7 @@ describe("LineupEditor 추첨 뒤 제외", () => {
   });
 
   it("제외하면 모든 쿼터에서 빠지고 벤치 선수가 그 자리로, 고른 쿼터는 그대로", async () => {
-    excludeAttendee.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    excludeAttendee.mockResolvedValue({ ok: true, data: { draftRev: 4, gameVersion: 1, bumped: [] } });
     const user = setup();
     // 2Q를 고른 상태에서 제외한다
     await user.click(screen.getByRole("button", { name: /^2Q/ }));
@@ -90,7 +92,7 @@ describe("LineupEditor 추첨 뒤 제외", () => {
     expect(excludeAttendee).toHaveBeenCalledWith("a1", [
       { matchId: "m0", attendeeId: "a2" },
       { matchId: "m1", attendeeId: null },
-    ]);
+    ], 0);
     await screen.findByText("김민수님을 제외했어요");
     expect(screen.queryByRole("dialog")).toBeNull();
     // 2Q가 그대로 골라져 있고, 김민수는 없다

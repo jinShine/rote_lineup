@@ -42,6 +42,8 @@ const base: P = {
   matches: three,
   slots: { m0: [field("a1"), field("b1")], m1: [field("b1"), field("c1")], m2: [field("a1"), field("c1")] },
   draftRev: 3,
+  gameVersion: 0,
+  matchVersions: {},
   publishedRev: 3,
   everPublished: true,
   backHref: "/back",
@@ -110,7 +112,7 @@ describe("LineupEditor 대진 순서 바꾸기", () => {
   });
 
   it("저장하면 RPC를 부르고, 칩 순서가 바뀌고 고른 쿼터(id)는 그대로 골라져 있다", async () => {
-    reorderMatches.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    reorderMatches.mockResolvedValue({ ok: true, data: { draftRev: 4, gameVersion: 1, bumped: ["m0", "m1", "m2"] } });
     const user = setup();
     // 3Q(A vs C)를 고른다
     await user.click(chips()[2]);
@@ -121,7 +123,7 @@ describe("LineupEditor 대진 순서 바꾸기", () => {
     await user.click(within(sheet).getByRole("button", { name: "2Q 위로" }));
     await user.click(within(sheet).getByRole("button", { name: "저장" }));
 
-    expect(reorderMatches).toHaveBeenCalledWith("g1", ["m2", "m0", "m1"]);
+    expect(reorderMatches).toHaveBeenCalledWith("g1", ["m2", "m0", "m1"], 0);
     expect(await screen.findByText("대진 순서를 바꿨어요")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     // 칩: 1Q=A·C, 2Q=A·B, 3Q=B·C. 고른 쿼터(A vs C)는 이제 1Q
