@@ -230,6 +230,19 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
   }
 
   const locked = edit?.drawn ?? false;
+  // 저장하지 않은 수정이 있는지(수정 모드). 다른 화면으로 가면 입력이 말없이 사라지므로 [🎲 팀 다시 추첨]을 막는다
+  const dirty =
+    !!edit &&
+    (date !== defaultDate ||
+      time !== defaultTime ||
+      venue !== defaultVenue ||
+      sport !== defaultSport ||
+      format !== edit.format ||
+      teamCount !== edit.teamCount ||
+      periodMode !== edit.periodMode ||
+      qmin !== edit.qmin ||
+      rental !== edit.rental ||
+      brk !== edit.brk);
 
   const input =
     "min-h-[46px] w-full rounded-[14px] border border-line bg-card px-3.5 py-3 text-base text-text outline-none [color-scheme:dark]";
@@ -327,13 +340,21 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
           <>
             <Label>팀 추첨</Label>
             {/* 추첨 화면의 확정된 팀과 [다시 추첨]·확인 시트로 간다. 추첨 화면 [뒤로]는 여기로 돌아온다 */}
-            <Link
-              href={`/t/${teamId}/g/${edit.gameId}/draw?from=settings`}
-              className="flex h-[54px] w-full items-center justify-center gap-2 rounded-2xl border border-line bg-card2 text-base font-extrabold transition-transform active:scale-[0.98]"
-            >
-              🎲 팀 다시 추첨
-            </Link>
-            <p className="mt-1.5 break-keep text-xs text-sub">지금 참석자로 팀을 다시 나눠요. 라인업 배치는 새로 만들어져요</p>
+            {dirty ? (
+              <Button variant="secondary" disabled>
+                🎲 팀 다시 추첨
+              </Button>
+            ) : (
+              <Link
+                href={`/t/${teamId}/g/${edit.gameId}/draw?from=settings`}
+                className="flex h-[54px] w-full items-center justify-center gap-2 rounded-2xl border border-line bg-card2 text-base font-extrabold transition-transform active:scale-[0.98]"
+              >
+                🎲 팀 다시 추첨
+              </Link>
+            )}
+            <p className="mt-1.5 break-keep text-xs text-sub">
+              {dirty ? "저장한 뒤 다시 추첨할 수 있어요" : "지금 참석자로 팀을 다시 나눠요. 라인업 배치는 새로 만들어져요"}
+            </p>
           </>
         )}
 

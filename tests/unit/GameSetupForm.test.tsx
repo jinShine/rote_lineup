@@ -235,6 +235,25 @@ describe("GameSetupForm 수정 모드", () => {
 });
 
 // Cache Components는 다녀온 화면을 <Activity>로 숨겨 두었다가 다시 보여준다
+describe("GameSetupForm [🎲 팀 다시 추첨]", () => {
+  it("저장하지 않은 수정이 있으면 링크 대신 비활성 버튼과 '저장한 뒤 다시 추첨할 수 있어요'", async () => {
+    const user = setupEdit();
+    expect(screen.getByRole("link", { name: "🎲 팀 다시 추첨" })).toHaveAttribute("href", "/t/t1/g/g1/draw?from=settings");
+    expect(screen.queryByText("저장한 뒤 다시 추첨할 수 있어요")).toBeNull();
+
+    await user.clear(screen.getByLabelText("장소"));
+    await user.type(screen.getByLabelText("장소"), "바뀐 구장");
+    expect(screen.queryByRole("link", { name: "🎲 팀 다시 추첨" })).toBeNull();
+    expect(screen.getByRole("button", { name: "🎲 팀 다시 추첨" })).toBeDisabled();
+    expect(screen.getByText("저장한 뒤 다시 추첨할 수 있어요")).toBeInTheDocument();
+
+    // 원래 값으로 되돌리면 다시 링크
+    await user.clear(screen.getByLabelText("장소"));
+    await user.type(screen.getByLabelText("장소"), "상암");
+    expect(screen.getByRole("link", { name: "🎲 팀 다시 추첨" })).toBeInTheDocument();
+  });
+});
+
 describe("GameSetupForm Activity로 보존된 화면", () => {
   const form = (mode: "visible" | "hidden", edit?: GameSetupEdit) => (
     <Activity mode={mode}>
