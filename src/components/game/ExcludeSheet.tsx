@@ -8,6 +8,8 @@ import type { ExcludeFill, ExcludeRow } from "@/lib/game/exclude";
 type Props = {
   name: string;
   rows: ExcludeRow[];
+  // 경기 단위("쿼터"·"하프")
+  unit?: string;
   busy: boolean;
   onClose: () => void;
   onSubmit: (fills: ExcludeFill[]) => void;
@@ -15,7 +17,7 @@ type Props = {
 
 // 추첨 뒤 제외 확인(스펙 §9.2). 제외자가 뛰기로 한 쿼터마다 빈자리를 채울 같은 팀 벤치 선수를 고른다.
 // 기본은 첫 번째 벤치 선수, 벤치가 없으면 "비워두기"만. 선택은 색과 함께 ✓ 글자로 보인다
-export function ExcludeSheet({ name, rows, busy, onClose, onSubmit }: Props) {
+export function ExcludeSheet({ name, rows, unit = "쿼터", busy, onClose, onSubmit }: Props) {
   const [picked, setPicked] = useState<Record<string, string | null>>(() =>
     Object.fromEntries(rows.map((r) => [r.matchId, r.candidates[0]?.id ?? null])),
   );
@@ -26,7 +28,7 @@ export function ExcludeSheet({ name, rows, busy, onClose, onSubmit }: Props) {
     <Sheet open onClose={onClose} title={`${name}님을 이번 경기에서 제외할까요?`}>
       {rows.length > 0 && (
         <>
-          <p className="break-keep text-[13px] text-sub">뛰기로 한 쿼터의 빈자리를 채울 사람을 골라주세요</p>
+          <p className="break-keep text-[13px] text-sub">뛰기로 한 {unit}의 빈자리를 채울 사람을 골라주세요</p>
           <ul className="mt-3 flex flex-col gap-2.5">
             {rows.map((r) => {
               const title = r.pos ? `${r.label} · ${r.pos}` : r.label;

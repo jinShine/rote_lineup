@@ -1,5 +1,6 @@
 // 실패 사유 코드 → 한국어 문구. 화면마다 흩어져 있던 문구를 한곳에 모았다.
 // ctx.scope: 같은 코드라도 화면마다 문구가 다를 때 고른다. ctx.fallback: 모르는 코드의 문구(없으면 기본 문구)
+// ctx.unit: 경기 단위("쿼터"·"하프"). 없으면 쿼터
 type Ctx = Record<string, string | number>;
 
 const DEFAULT_COPY = "잠시 후 다시 시도해주세요";
@@ -20,11 +21,12 @@ const COPY: Record<string, string | ((ctx: Ctx) => string | undefined)> = {
   not_enough: "참석자가 부족해서 추첨할 수 없어요.",
   bundles_unbalanced: "묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요",
   nothing_to_copy: "복사할 이전 배치가 없어요",
-  too_many_matches: "쿼터는 30개까지 만들 수 있어요",
+  too_many_matches: (ctx) => `${ctx.unit ?? "쿼터"}는 30개까지 만들 수 있어요`,
   not_drawn: "팀 추첨을 먼저 해주세요",
-  invalid_order: "쿼터가 바뀌었어요. 다시 확인해주세요",
+  invalid_order: (ctx) => `${ctx.unit ?? "쿼터"}가 바뀌었어요. 다시 확인해주세요`,
   invalid_fill: "배치가 바뀌었어요. 다시 골라주세요",
   already_excluded: "이미 제외된 선수예요",
+  last_attendee: "마지막 남은 참석자는 제외할 수 없어요",
 };
 
 export const REASON_CODES = Object.keys(COPY);

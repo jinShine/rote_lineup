@@ -128,6 +128,21 @@ describe("보기 링크 게시 즉시 반영", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("같은 내용을 다시 게시하면 배너를 띄우지 않는다", async () => {
+    rt.rpc.mockResolvedValue(rpcOk(4, { ...v1, game: { ...game, published_by_name: "박서진" } }));
+    render(<SharedGameView token="tok" shared={ok(3, v1)} />);
+    await signal({ rev: 4 });
+    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("배치는 그대로고 시간·장소만 바뀌면 '시간·장소 변경' 배너", async () => {
+    rt.rpc.mockResolvedValue(rpcOk(4, { ...v1, game: { ...game, venue: "새 구장", published_by_name: "박서진" } }));
+    render(<SharedGameView token="tok" shared={ok(3, v1)} />);
+    await signal({ rev: 4 });
+    expect(screen.getByRole("status")).toHaveTextContent("방금 라인업이 바뀌었어요 · 시간·장소 변경 (박서진님)");
+  });
+
   it("이미 본 리비전 이하의 신호는 다시 읽지 않는다", async () => {
     render(<SharedGameView token="tok" shared={ok(3, v1)} />);
     await signal({ rev: 3 });

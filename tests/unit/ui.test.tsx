@@ -99,7 +99,8 @@ describe("Toast", () => {
     const action = screen.getByRole("button", { name: "다시 적용" });
     expect(action.className).toContain("min-h-11");
     expect(screen.getByRole("status")).toHaveTextContent("방금 박서진님이 바꿨어요");
-    act(() => { vi.advanceTimersByTime(3000); });
+    // 누를 시간을 넉넉히(10초) 준다
+    act(() => { vi.advanceTimersByTime(9500); });
     expect(screen.getByRole("button", { name: "다시 적용" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "다시 적용" }));
     expect(onClick).toHaveBeenCalledTimes(1);

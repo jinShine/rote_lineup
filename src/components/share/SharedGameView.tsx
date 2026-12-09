@@ -25,6 +25,8 @@ function applyFetched(prev: Live, next: SharedResult): Live {
     if (cur.kind === "ok" && next.rev <= cur.rev) return prev;
     if (cur.kind !== "ok") return { shared: next, news: null };
     const { text, changed } = snapshotDiff(cur.snapshot, next.snapshot);
+    // 같은 내용을 다시 게시했다: 새 게시본은 받되 배너는 띄우지 않는다(떠 있던 배너는 그대로)
+    if (!text) return { shared: next, news: prev.news };
     return { shared: next, news: { id: next.rev, text, changed, by: next.snapshot.game.published_by_name ?? null } };
   }
   if (next.kind === "closed") return { shared: next, news: null };

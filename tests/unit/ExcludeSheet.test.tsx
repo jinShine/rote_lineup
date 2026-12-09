@@ -20,6 +20,11 @@ function setup(onSubmit = vi.fn(), busy = false) {
 }
 
 describe("ExcludeSheet", () => {
+  it("하프 경기는 '뛰기로 한 하프'", () => {
+    render(<ExcludeSheet name="김민수" rows={rows} unit="하프" busy={false} onClose={vi.fn()} onSubmit={vi.fn()} />);
+    expect(screen.getByText("뛰기로 한 하프의 빈자리를 채울 사람을 골라주세요")).toBeInTheDocument();
+  });
+
   it("제목·본문·쿼터마다 '{label} · {pos}' 행", () => {
     setup();
     expect(screen.getByRole("dialog", { name: "김민수님을 이번 경기에서 제외할까요?" })).toBeInTheDocument();

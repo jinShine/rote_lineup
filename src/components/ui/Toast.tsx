@@ -9,8 +9,8 @@ type Show = (message: string, opts?: { action?: ToastAction }) => void;
 const ToastContext = createContext<Show>(() => {});
 
 const DURATION = 2200;
-// 버튼이 있으면 누를 시간을 더 준다
-const ACTION_DURATION = 6000;
+// 버튼이 있으면 누를 시간을 더 준다(현장에서 폰을 다시 볼 때까지)
+const ACTION_DURATION = 10000;
 
 export function useToast() {
   return useContext(ToastContext);

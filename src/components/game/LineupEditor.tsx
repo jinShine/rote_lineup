@@ -59,10 +59,19 @@ type Op = { matchId: string; rows: Slot[] };
 // before: 그 작업이 처음 바꾸기 전의 행(실패하면 되돌린다), waiters: 저장됐는지 기다리는 쪽, replay: [다시 적용]으로 보냈는지
 type OpMeta = { before: Map<string, Slot>; waiters: ((ok: boolean) => void)[]; replay: boolean };
 type QueueView = { size: number; flushing: boolean; failed: boolean; failedCount: number };
+// 한 번 보내는(flush) 동안 모은 거부. 다 보낸 뒤 토스트 하나·새로고침 한 번으로 알린다.
+// conflicts: stale이 난 쿼터마다 다시 보낼 행과, 그때 그 선수의 팀(다시 보낼 때 팀이 바뀌었으면 뺀다)
+type Rejections = {
+  conflicts: Map<string, { rows: Slot[]; labels: Map<string, TeamLabel> }>;
+  editor: string | null;
+  message: string | null;
+  refresh: boolean;
+};
+const noRejections = (): Rejections => ({ conflicts: new Map(), editor: null, message: null, refresh: false });
 
 // [다시 적용]으로 다시 부르는 작업들(replay = true)
 type Handlers = {
-  run: (op: Op, replay?: boolean) => Promise<boolean>;
+  reapply: (matchId: string, rows: Slot[], labels: Map<string, TeamLabel>) => void;
   copyTo: (matchId: string, replay?: boolean) => Promise<void>;
   onAdd: (replay?: boolean) => Promise<void>;
   deleteById: (id: string, replay?: boolean) => Promise<void>;
@@ -163,6 +172,8 @@ export function LineupEditor(props: Props) {
   // 다시 연결됐거나 남은 작업을 불러왔다: 큐를 다 비운 뒤 서버 값으로 맞춘다
   const needsResync = useRef(false);
   const settled = useRef<(s: Settled) => void>(() => {});
+  const rejections = useRef<Rejections>(noRejections());
+  const flushed = useRef<() => void>(() => {});
   const getQueue = () => {
     if (queueRef.current) return queueRef.current;
     const q = new SaveQueue({
@@ -178,10 +189,7 @@ export function LineupEditor(props: Props) {
       onSettled: (s) => settled.current(s),
       onChange: () => {
         setQueue({ size: q.size, flushing: q.flushing, failed: q.failed, failedCount: q.failedCount });
-        if (!q.flushing && q.size === 0 && needsResync.current) {
-          needsResync.current = false;
-          router.refresh();
-        }
+        if (!q.flushing) flushed.current();
       },
     });
     // 복사·순서 바꾸기·제외가 쿼터 version을 올리면 같은 쿼터에 줄 선 작업도 따라 올린다
@@ -190,13 +198,16 @@ export function LineupEditor(props: Props) {
     return q;
   };
 
+  // 다시 맞출 때 고른 쿼터를 id로 지킨다(순서가 바뀌어도 같은 쿼터, 지워졌으면 가까운 자리)
+  const selectedId = matches[cur]?.id;
   useServerRev(props.draftRev, () => {
     versions.resync(props.gameVersion, props.matchVersions);
     setAttendees(props.attendees);
     setMatches(props.matches);
     // 아직 보내지 못한 내 변경은 서버 값 위에 그대로 보인다(보내면 서버가 판단한다)
     setSlots(withQueued(props.slots, queueRef.current?.list() ?? []));
-    setCur((c) => Math.min(c, Math.max(0, props.matches.length - 1)));
+    const kept = selectedId ? props.matches.findIndex((m) => m.id === selectedId) : -1;
+    setCur((c) => (kept >= 0 ? kept : Math.min(c, Math.max(0, props.matches.length - 1))));
     // 카운터는 큰 값을 쓴다(늦게 온 서버 값이 자기 저장보다 작을 수 있다)
     setDraftRev((r) => Math.max(r, props.draftRev));
     // 열려 있던 시트는 옛 배치를 가리킬 수 있다
@@ -322,25 +333,71 @@ export function LineupEditor(props: Props) {
     const restore = [...before.values()].filter((r) => !later.has(r.attendeeId));
     if (restore.length > 0) setSlots((prev) => ({ ...prev, [matchId]: merge(prev[matchId] ?? [], restore) }));
 
+    // 알림은 다 보낸 뒤 한 번에 한다(flushed). 여러 쿼터가 한꺼번에 거부돼도 토스트가 서로 덮지 않는다
     const res = s.res;
+    const r = rejections.current;
     // 다시 연 화면에서 불러온 작업은 되돌릴 값을 모르므로 서버 값을 다시 받는다
     const known = metas[0] !== undefined;
     if (isStale(res)) {
+      r.refresh = true;
       if (metas[0]?.replay) {
-        toast(SAVE_RELOADED);
-        router.refresh();
+        r.message = SAVE_RELOADED;
       } else {
-        const rows = ops.reduce<Slot[]>((acc, o) => merge(acc, o.slots), []);
-        conflict(res, () => void latest.current?.run({ matchId, rows }, true));
+        const prev = r.conflicts.get(matchId);
+        const rows = ops.reduce<Slot[]>((acc, o) => merge(acc, o.slots), prev?.rows ?? []);
+        // 지금(새로고침 전) 화면의 팀을 적어 둔다
+        const labels = new Map(prev?.labels);
+        for (const row of rows) {
+          const label = info.get(row.attendeeId)?.label;
+          if (label && !labels.has(row.attendeeId)) labels.set(row.attendeeId, label);
+        }
+        r.conflicts.set(matchId, { rows, labels });
+        r.editor = res.editor ?? r.editor;
       }
     } else if (STALE_REASONS.has(res.reason)) {
       // 화면이 서버와 어긋났다. 다시 시도하지 않고 서버 값을 받아 draftRev로 다시 맞춘다
-      toast(SAVE_RELOADED);
-      router.refresh();
+      r.message = SAVE_RELOADED;
+      r.refresh = true;
     } else {
-      toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
-      if (!known) router.refresh();
+      r.message = reasonCopy(res.reason, { fallback: SAVE_FAILED });
+      if (!known) r.refresh = true;
     }
+  };
+
+  // 큐를 다 보냈다(또는 멈췄다): 모은 거부를 토스트 하나로 알리고 새로고침은 한 번만 한다.
+  // stale이 하나라도 있으면 "방금 OO님이 바꿨어요 · n개 쿼터" + [다시 적용](모은 쿼터를 모두 다시 보낸다)
+  const onFlushed = () => {
+    const r = rejections.current;
+    rejections.current = noRejections();
+    let refresh = r.refresh;
+    if (getQueue().size === 0 && needsResync.current) {
+      needsResync.current = false;
+      refresh = true;
+    }
+    if (r.conflicts.size > 0) {
+      const n = r.conflicts.size;
+      const text = n > 1 ? `${staleCopy(r.editor)} · ${n}개 ${unit}` : staleCopy(r.editor);
+      const all = [...r.conflicts];
+      toast(text, {
+        action: { label: REAPPLY, onClick: () => all.forEach(([id, c]) => latest.current?.reapply(id, c.rows, c.labels)) },
+      });
+    } else if (r.message) {
+      toast(r.message);
+    }
+    if (refresh) router.refresh();
+  };
+
+  // [다시 적용]으로 저장을 다시 보낸다. 그사이 서버 값이 바뀌었으므로(다시 추첨·제외 등) 지금 화면에서
+  // 그 쿼터에 있고, 제외되지 않았고, 거부될 때와 같은 팀인 선수의 행만 보낸다(옛 배치가 다시 섞이지 않게)
+  const reapply = (matchId: string, rows: Slot[], labels: Map<string, TeamLabel>) => {
+    const m = matches.find((x) => x.id === matchId);
+    if (!m) return;
+    const present = new Set((slots[matchId] ?? []).map((x) => x.attendeeId));
+    const keep = rows.filter((row) => {
+      const a = info.get(row.attendeeId);
+      return !!a && present.has(row.attendeeId) && labels.get(row.attendeeId) === a.label && (a.label === m.home || a.label === m.away);
+    });
+    if (keep.length > 0) void run({ matchId, rows: keep }, true);
   };
 
   // 배지의 [재시도]: 큐를 바로 다시 보낸다
@@ -465,7 +522,7 @@ export function LineupEditor(props: Props) {
     } else if (isStale(res) && !replay) {
       conflict(res, () => void latest.current?.onAdd(true));
     } else {
-      toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches") : res.reason === "stale" ? SAVE_RELOADED : SAVE_FAILED);
+      toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches", { unit }) : res.reason === "stale" ? SAVE_RELOADED : SAVE_FAILED);
       if (res.reason === "stale") router.refresh();
     }
     setBusy(false);
@@ -540,14 +597,14 @@ export function LineupEditor(props: Props) {
     } else if (res.reason === "invalid_order" || res.reason === "not_found") {
       // 다른 사람이 쿼터를 더하거나 지웠다. 시트를 닫고 서버 값을 다시 받는다
       setOrderOpen(false);
-      toast(reasonCopy("invalid_order"));
+      toast(reasonCopy("invalid_order", { unit }));
       router.refresh();
     } else if (replay) {
       // [다시 적용]은 시트 밖에서 보내므로 실패 문구를 토스트로 보인다
-      toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
+      toast(reasonCopy(res.reason, { unit, fallback: SAVE_FAILED }));
       router.refresh();
     } else {
-      message = reasonCopy(res.reason, { fallback: SAVE_FAILED });
+      message = reasonCopy(res.reason, { unit, fallback: SAVE_FAILED });
     }
     setBusy(false);
     return message;
@@ -588,8 +645,9 @@ export function LineupEditor(props: Props) {
 
   // [다시 적용]이 부를 최신 핸들러
   useEffect(() => {
-    latest.current = { run, copyTo, onAdd, deleteById, onReorder, exclude };
+    latest.current = { reapply, copyTo, onAdd, deleteById, onReorder, exclude };
     settled.current = onSettled;
+    flushed.current = onFlushed;
   });
 
   const onPublish = async () => {
@@ -785,6 +843,7 @@ export function LineupEditor(props: Props) {
           key={excludeInfo.id}
           name={excludeInfo.name}
           rows={excludeRows(excludeInfo.id, attendees, matches, slots, (i) => period(i))}
+          unit={unit}
           busy={busy || save === "saving"}
           onClose={() => setExcludeFor(null)}
           onSubmit={onExclude}

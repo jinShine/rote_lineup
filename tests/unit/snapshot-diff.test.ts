@@ -97,4 +97,30 @@ describe("snapshotDiff", () => {
       changed: ["전반", "후반"],
     });
   });
+
+  it("하프 경기는 개수도 하프로 센다: '{n}하프로 변경'·'{n}개 하프 변경'", () => {
+    const half = { ...game, period_mode: "half" as const };
+    expect(snapshotDiff(snap(base, { game: half }), snap(base.slice(0, 3), { game: half })).text).toBe("3하프로 변경");
+    // 하프 2개는 periods.ts처럼 "전후반"
+    expect(snapshotDiff(snap(base, { game: half }), snap(base.slice(0, 2), { game: half })).text).toBe("전후반으로 변경");
+    const next = base.map((m, i) => (i === 0 ? q(0, ["A2", "B2"]) : i === 2 ? q(2, ["A2", "B1"]) : m));
+    expect(snapshotDiff(snap(base, { game: half }), snap(next, { game: half })).text).toBe("2개 하프 변경");
+  });
+
+  it("배치는 같고 시간·장소만 바뀌면 '시간·장소 변경'", () => {
+    expect(snapshotDiff(snap(base), snap(base, { game: { ...game, venue: "새 구장" } }))).toEqual({ text: "시간·장소 변경", changed: [] });
+    expect(snapshotDiff(snap(base), snap(base, { game: { ...game, starts_at: "2026-12-13T11:00:00+00:00" } })).text).toBe("시간·장소 변경");
+  });
+
+  it("배치와 시간·장소가 함께 바뀌면 둘 다 알린다", () => {
+    const next = base.map((m, i) => (i === 1 ? q(1, ["A1", "B1"]) : m));
+    expect(snapshotDiff(snap(base), snap(next, { game: { ...game, venue: "새 구장" } }))).toEqual({
+      text: "2Q 배치 변경 · 시간·장소 변경",
+      changed: ["2Q"],
+    });
+  });
+
+  it("게시한 사람만 다르면(같은 내용 다시 게시) 빈 글", () => {
+    expect(snapshotDiff(snap(base), snap(base, { game: { ...game, published_by_name: "박서진" } }))).toEqual({ text: "", changed: [] });
+  });
 });

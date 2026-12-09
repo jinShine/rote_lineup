@@ -1091,3 +1091,583 @@ $$;
 
 revoke execute on function public.save_slots(uuid, jsonb, int, uuid) from public, anon;
 grant execute on function public.save_slots(uuid, jsonb, int, uuid) to authenticated;
+
+
+-- ═════════════════════════ 최종 리뷰 수정 ═════════════════════════
+-- 쿼터 배치를 통째로 바꾸는 작업(다시 추첨·추첨 되돌리기·인원 변경 재배치)은 그 경기 모든 쿼터 version을 올린다.
+-- 살아 있던 화면이나 며칠 뒤 다시 보낸 저장 큐가 옛 version으로 보내면 stale이 되어, 옛 배치가 새 추첨에 섞이지 않는다.
+--   * save_slots: 저장 뒤 한 팀 필드 선수가 경기 인원(format)보다 많으면 invalid_slot.
+--   * exclude_attendee: 마지막 남은(제외되지 않은 추첨된) 참석자는 제외하지 않는다. last_attendee.
+-- 오류(추가): last_attendee
+
+-- 내부 헬퍼: 경기의 모든 쿼터 version + 1(호출자가 경기를 잠근 뒤 부른다)
+create function public.bump_match_versions(p_game uuid)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.matches m set version = m.version + 1 where m.game_id = p_game;
+$$;
+
+revoke execute on function public.bump_match_versions(uuid) from public, anon, authenticated;
+
+-- ───────────────────────── RPC: apply_draw (쿼터 version) ─────────────────────────
+create or replace function public.apply_draw(p_game uuid, p_assign jsonb, p_slots jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_aid   uuid[];
+  v_lbl   text[];
+  v_ord   int[];
+  v_mid   uuid[];
+  v_said  uuid[];
+  v_role  text[];
+  v_pos   text[];
+  v_x     real[];
+  v_d     real[];
+begin
+  perform public.lock_game_for_member(p_game);
+
+  -- OR은 평가 순서가 보장되지 않으므로 배열 여부를 먼저 따로 검사한다
+  if jsonb_typeof(p_assign) is distinct from 'array' then
+    raise exception 'invalid_draw';
+  end if;
+  if jsonb_typeof(p_slots) is distinct from 'array' then
+    raise exception 'invalid_draw';
+  end if;
+
+  begin
+    -- 파싱. uuid·숫자 형식이 틀리면 아래 exception 절에서 invalid_draw로 바꾼다
+    select coalesce(array_agg((e ->> 'attendee_id')::uuid order by o), '{}'),
+           coalesce(array_agg(e ->> 'label' order by o), '{}'),
+           coalesce(array_agg((e ->> 'order')::int order by o), '{}')
+      into v_aid, v_lbl, v_ord
+      from jsonb_array_elements(p_assign) with ordinality as x(e, o);
+
+    select coalesce(array_agg((e ->> 'match_id')::uuid order by o), '{}'),
+           coalesce(array_agg((e ->> 'attendee_id')::uuid order by o), '{}'),
+           coalesce(array_agg(e ->> 'role' order by o), '{}'),
+           coalesce(array_agg(e ->> 'pos' order by o), '{}'),
+           coalesce(array_agg((e ->> 'x')::real order by o), '{}'),
+           coalesce(array_agg((e ->> 'd')::real order by o), '{}')
+      into v_mid, v_said, v_role, v_pos, v_x, v_d
+      from jsonb_array_elements(p_slots) with ordinality as x(e, o);
+
+    -- p_assign: 빈 값, 중복, 다른 경기·제외된 참석자, 없는 라벨
+    if exists (
+      select 1 from unnest(v_aid, v_lbl, v_ord) as a(aid, lbl, ord)
+       where a.aid is null or a.lbl is null or a.ord is null or a.ord < 0
+          or not exists (
+            select 1 from public.attendees t
+             where t.id = a.aid and t.game_id = p_game and t.excluded_at is null
+          )
+          or not exists (select 1 from public.sides s where s.game_id = p_game and s.label = a.lbl)
+    ) then
+      raise exception 'invalid_draw';
+    end if;
+    -- 전원을 정확히 한 번씩: 중복이 없고 개수가 참석자 수와 같다
+    if (select count(distinct aid) from unnest(v_aid) as aid) <> cardinality(v_aid)
+       or cardinality(v_aid) <> (
+         select count(*) from public.attendees t where t.game_id = p_game and t.excluded_at is null
+       ) then
+      raise exception 'invalid_draw';
+    end if;
+
+    -- p_slots: 빈 값·잘못된 role, 다른 경기 쿼터, 그 쿼터 두 팀이 아닌 선수
+    if exists (
+      select 1 from unnest(v_mid, v_said, v_role) as sl(mid, aid, role)
+       where sl.mid is null or sl.aid is null or sl.role is null or sl.role not in ('field', 'bench')
+          or not exists (
+            select 1
+              from public.matches m
+              join unnest(v_aid, v_lbl) as a(aid, lbl) on a.aid = sl.aid
+              join public.sides s on s.game_id = p_game and s.label = a.lbl
+             where m.id = sl.mid and m.game_id = p_game
+               and s.id in (m.home_side_id, m.away_side_id)
+          )
+    ) then
+      raise exception 'invalid_draw';
+    end if;
+    -- 같은 쿼터·선수 중복 금지
+    if (select count(*) from (select distinct mid, aid from unnest(v_mid, v_said) as sl(mid, aid)) d) <> cardinality(v_mid) then
+      raise exception 'invalid_draw';
+    end if;
+    -- 쿼터마다 두 팀 선수 전원이 있어야 한다(위 검사와 합쳐 정확히 한 번씩)
+    if exists (
+      select 1
+        from public.matches m
+       where m.game_id = p_game
+         and (select count(*) from unnest(v_mid) as mid where mid = m.id) <> (
+           select count(*)
+             from unnest(v_aid, v_lbl) as a(aid, lbl)
+             join public.sides s on s.game_id = p_game and s.label = a.lbl
+            where s.id in (m.home_side_id, m.away_side_id)
+         )
+    ) then
+      raise exception 'invalid_draw';
+    end if;
+
+    -- 쓰기: 팀 배정 → 기존 배치 삭제 → 새 배치
+    update public.attendees t
+       set side_id = s.id, side_order = a.ord
+      from unnest(v_aid, v_lbl, v_ord) as a(aid, lbl, ord)
+      join public.sides s on s.game_id = p_game and s.label = a.lbl
+     where t.id = a.aid;
+    update public.attendees t
+       set side_id = null, side_order = null
+     where t.game_id = p_game and t.excluded_at is not null;
+
+    delete from public.placements p
+     using public.matches m
+     where m.id = p.match_id and m.game_id = p_game;
+
+    insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    select sl.mid, t.side_id, sl.aid, sl.role, nullif(sl.pos, ''), sl.x, sl.d
+      from unnest(v_mid, v_said, v_role, v_pos, v_x, v_d) as sl(mid, aid, role, pos, x, d)
+      join public.attendees t on t.id = sl.aid;
+  exception
+    when invalid_text_representation or numeric_value_out_of_range or check_violation
+      or not_null_violation or string_data_right_truncation then
+      raise exception 'invalid_draw';
+  end;
+
+  -- 새 추첨이다: 옛 배치를 바탕으로 한 저장은 stale로 받는다
+  perform public.bump_match_versions(p_game);
+  perform public.bump_game(p_game);
+end;
+$$;
+
+-- ───────────────────────── RPC: clear_draw (쿼터 version) ─────────────────────────
+create or replace function public.clear_draw(p_game uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.lock_game_for_member(p_game);
+
+  delete from public.placements p
+   using public.matches m
+   where m.id = p.match_id and m.game_id = p_game;
+  update public.attendees t
+     set side_id = null, side_order = null, excluded_at = null
+   where t.game_id = p_game;
+
+  -- 배치가 모두 사라졌다: 옛 배치를 바탕으로 한 저장은 stale로 받는다
+  perform public.bump_match_versions(p_game);
+  perform public.bump_game(p_game);
+end;
+$$;
+
+-- ───────────────────────── RPC: update_game_settings (재배치하면 쿼터 version) ─────────────────────────
+create or replace function public.update_game_settings(p_game uuid, p_fields jsonb, p_slots jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_old     public.games%rowtype;
+  v_starts  timestamptz;
+  v_venue   text;
+  v_sport   text;
+  v_mode    text;
+  v_format  int;
+  v_count   int;
+  v_qmin    int;
+  v_rental  int;
+  v_break   int;
+  v_pairs   jsonb;
+  v_labels  text[];
+  v_pair    jsonb;
+  v_idx     int;
+  v_drawn   boolean;
+  v_reslot  boolean;
+  v_entry   jsonb;
+  v_mid     uuid;
+  v_home    uuid;
+  v_away    uuid;
+  v_seen    uuid[] := '{}';
+  -- 검사를 마친 새 배치(쓰기는 모든 검사 뒤에 한다)
+  v_p_mid   uuid[] := '{}';
+  v_p_aid   uuid[] := '{}';
+  v_p_side  uuid[] := '{}';
+  v_p_role  text[] := '{}';
+  v_p_pos   text[] := '{}';
+  v_p_x     real[] := '{}';
+  v_p_d     real[] := '{}';
+  v_aid     uuid[];
+  v_side    uuid[];
+  v_role    text[];
+  v_pos     text[];
+  v_x       real[];
+  v_d       real[];
+begin
+  perform public.lock_game_for_member(p_game);
+  select * into v_old from public.games g where g.id = p_game;
+
+  -- ── 설정 값 ──
+  if jsonb_typeof(p_fields) is distinct from 'object' then
+    raise exception 'invalid_settings';
+  end if;
+  begin
+    v_starts := (p_fields ->> 'starts_at')::timestamptz;
+    v_venue  := nullif(btrim(p_fields ->> 'venue'), '');
+    v_sport  := p_fields ->> 'sport';
+    v_mode   := p_fields ->> 'period_mode';
+    v_format := (p_fields ->> 'format')::int;
+    v_count  := (p_fields ->> 'team_count')::int;
+    v_qmin   := (p_fields ->> 'qmin')::int;
+    v_rental := (p_fields ->> 'rental')::int;
+    v_break  := (p_fields ->> 'brk')::int;
+  exception
+    when invalid_text_representation or numeric_value_out_of_range
+      or invalid_datetime_format or datetime_field_overflow then
+      raise exception 'invalid_settings';
+  end;
+  if v_starts is null or v_sport is null or v_mode is null or v_format is null or v_count is null
+     or v_qmin is null or v_rental is null or v_break is null then
+    raise exception 'invalid_settings';
+  end if;
+  -- games의 CHECK와 같은 범위(src/lib/game의 FORMATS·TIME_RANGE·canUseHalf)
+  if v_sport not in ('futsal', 'soccer') or v_mode not in ('quarter', 'half') or v_count not in (2, 3)
+     or not ((v_sport = 'futsal' and v_format between 4 and 7) or (v_sport = 'soccer' and v_format in (8, 9, 11)))
+     or (v_mode = 'half' and not (v_sport = 'soccer' and v_count = 2))
+     or v_qmin not between 5 and 90 or v_rental not between 10 and 600 or v_break not between 0 and 120
+     or (v_venue is not null and char_length(v_venue) > 60) then
+    raise exception 'invalid_settings';
+  end if;
+
+  v_drawn := public.is_game_drawn(p_game);
+  if v_drawn and (v_sport <> v_old.sport or v_count <> v_old.team_count) then
+    raise exception 'already_drawn';
+  end if;
+
+  -- ── 팀 수 변경(추첨 전): pairs 검사 ──
+  v_pairs := p_fields -> 'pairs';
+  if v_count <> v_old.team_count then
+    v_labels := case when v_count = 3 then array['A', 'B', 'C'] else array['A', 'B'] end;
+    if jsonb_typeof(v_pairs) is distinct from 'array' then
+      raise exception 'invalid_pairs';
+    end if;
+    if jsonb_array_length(v_pairs) not between 1 and 30 then
+      raise exception 'invalid_pairs';
+    end if;
+    for v_pair in select e from jsonb_array_elements(v_pairs) as e loop
+      if jsonb_typeof(v_pair) <> 'array' then
+        raise exception 'invalid_pairs';
+      end if;
+      if jsonb_array_length(v_pair) <> 2 then
+        raise exception 'invalid_pairs';
+      end if;
+      if (v_pair ->> 0) is null or (v_pair ->> 1) is null
+         or not ((v_pair ->> 0) = any (v_labels)) or not ((v_pair ->> 1) = any (v_labels))
+         or (v_pair ->> 0) = (v_pair ->> 1) then
+        raise exception 'invalid_pairs';
+      end if;
+    end loop;
+  elsif v_pairs is not null and jsonb_typeof(v_pairs) <> 'null' then
+    raise exception 'invalid_pairs';
+  end if;
+
+  -- ── 배치(추첨 뒤 인원 변경): 모든 쿼터의 전체 배치 ──
+  v_reslot := v_drawn and v_format <> v_old.format;
+  if v_reslot then
+    if jsonb_typeof(p_slots) is distinct from 'array' then
+      raise exception 'invalid_slot';
+    end if;
+    for v_entry in select e from jsonb_array_elements(p_slots) as e loop
+      if jsonb_typeof(v_entry) <> 'object' then
+        raise exception 'invalid_slot';
+      end if;
+      begin
+        v_mid := (v_entry ->> 'match_id')::uuid;
+      exception when invalid_text_representation then
+        raise exception 'invalid_slot';
+      end;
+      select m.home_side_id, m.away_side_id into v_home, v_away
+        from public.matches m where m.id = v_mid and m.game_id = p_game;
+      -- 다른 경기 쿼터·없는 쿼터·같은 쿼터 두 번
+      if v_home is null or v_mid = any (v_seen) then
+        raise exception 'invalid_slot';
+      end if;
+      v_seen := v_seen || v_mid;
+
+      -- parse_slots: 이 쿼터 두 팀의 제외되지 않은 참석자, 중복 없음, 값 범위
+      select coalesce(array_agg(s.o_aid), '{}'), coalesce(array_agg(s.o_side), '{}'),
+             coalesce(array_agg(s.o_role), '{}'), coalesce(array_agg(s.o_pos), '{}'),
+             coalesce(array_agg(s.o_x), '{}'), coalesce(array_agg(s.o_d), '{}')
+        into v_aid, v_side, v_role, v_pos, v_x, v_d
+        from public.parse_slots(p_game, v_home, v_away, v_entry -> 'slots') as s;
+      -- 두 팀 선수 전원
+      if cardinality(v_aid) <> (
+        select count(*) from public.attendees t
+         where t.game_id = p_game and t.excluded_at is null and t.side_id in (v_home, v_away)
+      ) then
+        raise exception 'invalid_slot';
+      end if;
+      -- 팀마다 필드 선수는 새 인원 이하
+      if exists (
+        select 1 from unnest(v_side, v_role) as r(side, role)
+         where r.role = 'field' group by r.side having count(*) > v_format
+      ) then
+        raise exception 'invalid_slot';
+      end if;
+
+      v_p_mid  := v_p_mid || array_fill(v_mid, array[cardinality(v_aid)]);
+      v_p_aid  := v_p_aid || v_aid;
+      v_p_side := v_p_side || v_side;
+      v_p_role := v_p_role || v_role;
+      v_p_pos  := v_p_pos || v_pos;
+      v_p_x    := v_p_x || v_x;
+      v_p_d    := v_p_d || v_d;
+    end loop;
+    if cardinality(v_seen) <> (select count(*) from public.matches m where m.game_id = p_game) then
+      raise exception 'invalid_slot';
+    end if;
+  elsif p_slots is not null and jsonb_typeof(p_slots) <> 'null' then
+    raise exception 'invalid_slot';
+  end if;
+
+  -- ── 쓰기 ──
+  update public.games g
+     set starts_at = v_starts, venue = v_venue, sport = v_sport, period_mode = v_mode, format = v_format,
+         team_count = v_count, quarter_minutes = v_qmin, rental_minutes = v_rental, break_minutes = v_break
+   where g.id = p_game;
+
+  if v_count <> v_old.team_count then
+    -- 추첨 전이므로 배치·팀 배정이 없다. 쿼터와 팀을 새로 만든다
+    delete from public.matches m where m.game_id = p_game;
+    delete from public.sides s where s.game_id = p_game;
+    insert into public.sides (game_id, label) select p_game, l from unnest(v_labels) as l;
+    for v_pair, v_idx in
+      select e.value, (e.ordinality - 1)::int
+        from jsonb_array_elements(v_pairs) with ordinality as e(value, ordinality)
+    loop
+      insert into public.matches (game_id, order_index, home_side_id, away_side_id)
+      values (
+        p_game, v_idx,
+        (select s.id from public.sides s where s.game_id = p_game and s.label = v_pair ->> 0),
+        (select s.id from public.sides s where s.game_id = p_game and s.label = v_pair ->> 1)
+      );
+    end loop;
+  end if;
+
+  if v_reslot then
+    delete from public.placements p
+     using public.matches m
+     where m.id = p.match_id and m.game_id = p_game;
+    insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    select r.mid, r.side, r.aid, r.role, r.pos, r.x, r.d
+      from unnest(v_p_mid, v_p_side, v_p_aid, v_p_role, v_p_pos, v_p_x, v_p_d) as r(mid, side, aid, role, pos, x, d);
+    -- 모든 쿼터를 새 인원으로 다시 배치했다: 옛 인원으로 만든 저장은 stale로 받는다
+    perform public.bump_match_versions(p_game);
+  end if;
+
+  perform public.bump_game(p_game);
+end;
+$$;
+
+-- ───────────────────────── RPC: save_slots (필드 인원) ─────────────────────────
+create or replace function public.save_slots(p_match uuid, p_slots jsonb, p_version int, p_client_op_id uuid default null)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game    uuid;
+  v_home    uuid;
+  v_away    uuid;
+  v_version int;
+  v_op_match uuid;
+  v_op_ver   int;
+  v_format   int;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select m.game_id into v_game from public.matches m where m.id = p_match;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+
+  -- 이미 반영된 작업(응답을 잃은 재전송)은 version 검사 전에 성공으로 돌려준다
+  if p_client_op_id is not null then
+    select o.match_id, o.version into v_op_match, v_op_ver
+      from public.client_ops o where o.client_op_id = p_client_op_id;
+    if v_op_match is not null then
+      if v_op_match <> p_match then
+        raise exception 'invalid_input';
+      end if;
+      return v_op_ver;
+    end if;
+  end if;
+
+  -- 잠근 뒤 다시 읽는다(기다리는 동안 다른 사람이 지웠거나 바꿨을 수 있다)
+  select m.home_side_id, m.away_side_id, m.version into v_home, v_away, v_version
+    from public.matches m where m.id = p_match;
+  if v_home is null then
+    raise exception 'not_found';
+  end if;
+  if p_version is null or v_version <> p_version then
+    raise exception 'stale';
+  end if;
+
+  if jsonb_typeof(p_slots) is distinct from 'array' then
+    raise exception 'invalid_slot';
+  end if;
+  if jsonb_array_length(p_slots) = 0 then
+    raise exception 'invalid_slot';
+  end if;
+
+  insert into public.placements as p (match_id, side_id, attendee_id, role, position_label, x, d)
+  select p_match, s.o_side, s.o_aid, s.o_role, s.o_pos, s.o_x, s.o_d
+    from public.parse_slots(v_game, v_home, v_away, p_slots) as s
+  on conflict (match_id, attendee_id) do update
+     set side_id = excluded.side_id,
+         role = excluded.role,
+         position_label = excluded.position_label,
+         x = excluded.x,
+         d = excluded.d;
+
+  -- 한 팀 필드 선수는 경기 인원 이하(옛 화면의 행이 섞여 필드가 넘치는 것을 막는다). 넘치면 위 쓰기도 함께 취소된다
+  select g.format into v_format from public.games g where g.id = v_game;
+  if exists (
+    select 1 from public.placements p
+     where p.match_id = p_match and p.role = 'field'
+     group by p.side_id having count(*) > v_format
+  ) then
+    raise exception 'invalid_slot';
+  end if;
+
+  update public.matches m set version = m.version + 1 where m.id = p_match
+  returning m.version into v_version;
+
+  if p_client_op_id is not null then
+    insert into public.client_ops (client_op_id, game_id, match_id, version)
+      values (p_client_op_id, v_game, p_match, v_version);
+  end if;
+
+  perform public.bump_game(v_game);
+  return v_version;
+end;
+$$;
+
+-- ───────────────────────── RPC: exclude_attendee (마지막 참석자) ─────────────────────────
+create or replace function public.exclude_attendee(p_attendee uuid, p_fills jsonb, p_game_version int)
+returns uuid[]
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game     uuid;
+  v_side     uuid;
+  v_excluded timestamptz;
+  v_entry    jsonb;
+  v_mid      uuid;
+  v_aid      uuid;
+  v_mids     uuid[] := '{}';
+  v_aids     uuid[] := '{}';
+  v_bumped   uuid[];
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select a.game_id into v_game from public.attendees a where a.id = p_attendee;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+  perform public.take_game_version(v_game, p_game_version);
+
+  -- 잠금 뒤 다시 읽는다(그 사이 다른 사람이 제외했거나 추첨을 바꿨을 수 있다)
+  select a.side_id, a.excluded_at into v_side, v_excluded from public.attendees a where a.id = p_attendee;
+  if v_excluded is not null then
+    raise exception 'already_excluded';
+  end if;
+  if v_side is null or not public.is_game_drawn(v_game) then
+    raise exception 'not_drawn';
+  end if;
+  -- 마지막 남은 참석자는 제외하지 않는다(모두 빠지면 추첨되지 않은 경기가 되어 되돌릴 길이 없다)
+  if not exists (
+    select 1 from public.attendees a
+     where a.game_id = v_game and a.id <> p_attendee and a.side_id is not null and a.excluded_at is null
+  ) then
+    raise exception 'last_attendee';
+  end if;
+
+  -- ── fills 검사(쓰기는 모든 검사 뒤에) ──
+  if p_fills is not null and jsonb_typeof(p_fills) <> 'null' then
+    if jsonb_typeof(p_fills) <> 'array' then
+      raise exception 'invalid_fill';
+    end if;
+    for v_entry in select e from jsonb_array_elements(p_fills) as e loop
+      if jsonb_typeof(v_entry) <> 'object' then
+        raise exception 'invalid_fill';
+      end if;
+      begin
+        v_mid := (v_entry ->> 'match_id')::uuid;
+        v_aid := (v_entry ->> 'attendee_id')::uuid;
+      exception when invalid_text_representation then
+        raise exception 'invalid_fill';
+      end;
+      -- 없는 쿼터 id, 같은 쿼터 두 번
+      if v_mid is null or v_mid = any (v_mids) then
+        raise exception 'invalid_fill';
+      end if;
+      -- 이 경기 쿼터이고 제외자가 그 쿼터 필드였어야 한다
+      if not exists (
+        select 1 from public.placements p
+          join public.matches m on m.id = p.match_id
+         where p.match_id = v_mid and m.game_id = v_game
+           and p.attendee_id = p_attendee and p.role = 'field'
+      ) then
+        raise exception 'invalid_fill';
+      end if;
+      -- 채울 사람: 이 경기·같은 팀의 제외되지 않은 참석자이고 그 쿼터 벤치
+      if v_aid is not null and not exists (
+        select 1 from public.placements p
+          join public.attendees t on t.id = p.attendee_id
+         where p.match_id = v_mid and p.attendee_id = v_aid and p.role = 'bench'
+           and t.game_id = v_game and t.excluded_at is null and t.side_id = v_side
+      ) then
+        raise exception 'invalid_fill';
+      end if;
+      v_mids := v_mids || v_mid;
+      v_aids := v_aids || v_aid;
+    end loop;
+  end if;
+
+  -- ── 쓰기 ──
+  -- 관련 쿼터(제외자가 있던 쿼터) version + 1
+  with bumped as (
+    update public.matches m
+       set version = m.version + 1
+     where m.game_id = v_game
+       and exists (select 1 from public.placements p where p.match_id = m.id and p.attendee_id = p_attendee)
+    returning m.id
+  )
+  select coalesce(array_agg(b.id), '{}') into v_bumped from bumped b;
+
+  -- 벤치 선수를 제외자의 필드 자리로 올린다
+  update public.placements p
+     set role = 'field', position_label = src.position_label, x = src.x, d = src.d
+    from unnest(v_mids, v_aids) as f(mid, aid)
+    join public.placements src on src.match_id = f.mid and src.attendee_id = p_attendee
+   where f.aid is not null and p.match_id = f.mid and p.attendee_id = f.aid;
+
+  delete from public.placements p where p.attendee_id = p_attendee;
+  update public.attendees a set excluded_at = now() where a.id = p_attendee;
+
+  perform public.bump_game(v_game);
+  return v_bumped;
+end;
+$$;

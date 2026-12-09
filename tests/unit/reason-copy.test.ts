@@ -33,6 +33,16 @@ describe("reasonCopy", () => {
     expect(reasonCopy("invalid_order")).toBe("쿼터가 바뀌었어요. 다시 확인해주세요");
   });
 
+  it("uses the period unit for half games", () => {
+    expect(reasonCopy("invalid_order", { unit: "하프" })).toBe("하프가 바뀌었어요. 다시 확인해주세요");
+    expect(reasonCopy("too_many_matches")).toBe("쿼터는 30개까지 만들 수 있어요");
+    expect(reasonCopy("too_many_matches", { unit: "하프" })).toBe("하프는 30개까지 만들 수 있어요");
+  });
+
+  it("refuses to exclude the last attendee", () => {
+    expect(reasonCopy("last_attendee")).toBe("마지막 남은 참석자는 제외할 수 없어요");
+  });
+
   it("explains exclusion failures", () => {
     expect(reasonCopy("not_drawn")).toBe("팀 추첨을 먼저 해주세요");
     expect(reasonCopy("invalid_fill")).toBe("배치가 바뀌었어요. 다시 골라주세요");
