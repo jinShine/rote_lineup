@@ -160,3 +160,40 @@ describe("Pitch", () => {
     expect(pitch.querySelectorAll("[tabindex], button")).toHaveLength(0);
   });
 });
+
+describe("Pitch 이름 줄임(빽빽한 경기장)", () => {
+  // 11대11: 팀마다 필드 11명, 한 명은 긴 이름
+  const eleven = (label: "A" | "B"): PitchToken[] =>
+    Array.from({ length: 11 }, (_, i) => ({
+      attendeeId: `${label}${i}`,
+      name: i === 0 ? `황보세종대왕${label}` : `${label}선수${i}`,
+      label,
+      role: "field" as const,
+      pos: null,
+      x: 10 + i * 8,
+      d: 0.5,
+    }));
+
+  it("11대11이면 경기장 이름을 4글자 + '…'로 줄이고, 전체 이름은 접근 이름에 남는다", () => {
+    render(<Pitch sport="soccer" view="all" home="A" away="B" tokens={[...eleven("A"), ...eleven("B")]} editable onTap={() => {}} />);
+    const t = screen.getByRole("button", { name: /^황보세종대왕A, A팀/ });
+    expect(t).toHaveTextContent("황보세종…");
+    expect(t).not.toHaveTextContent("황보세종대왕A");
+    // 4글자 이하는 그대로
+    expect(screen.getByRole("button", { name: /^A선수1,/ })).toHaveTextContent("A선수1");
+  });
+
+  it("한 팀 보기라도 11대11이면 줄인다", () => {
+    render(<Pitch sport="soccer" view="A" home="A" away="B" tokens={eleven("A")} editable onTap={() => {}} />);
+    expect(screen.getByRole("button", { name: /^황보세종대왕A,/ })).toHaveTextContent("황보세종…");
+  });
+
+  it("5대5는 좁은 경기장(380px 미만)에서만 줄인다: 전체 이름과 줄인 이름을 컨테이너 쿼리로 바꿔 보인다", () => {
+    render(<Pitch sport="futsal" view="all" home="A" away="B" tokens={[{ ...tokens[1], name: "제갈공명이" }]} editable onTap={() => {}} />);
+    expect(screen.getByTestId("pitch")).toHaveClass("@container");
+    const t = screen.getByRole("button", { name: /^제갈공명이,/ });
+    expect(within(t).getByText("제갈공명이")).toHaveClass("@max-[380px]:hidden");
+    expect(within(t).getByText("제갈공명…")).toHaveClass("hidden", "@max-[380px]:inline");
+  });
+});
+

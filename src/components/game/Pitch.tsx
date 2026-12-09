@@ -34,6 +34,14 @@ type Props = {
 
 // 이 거리(px)보다 많이 움직여야 드래그로 본다. 그 이하는 탭
 const TAP_SLOP = 5;
+// 빽빽한 경기장에서 이름을 줄일 때 남기는 글자 수
+const SHORT_NAME = 4;
+
+// "황보세종대왕" → "황보세종…" (글자 단위, 4글자 이하는 그대로)
+function shortName(name: string): string {
+  const chars = Array.from(name);
+  return chars.length > SHORT_NAME ? `${chars.slice(0, SHORT_NAME).join("")}…` : name;
+}
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 // 끄는 동안 y(%) 범위: 경기장 안이면서 그 팀이 저장할 수 있는 깊이(d) 안. 놓은 뒤 튀지 않게 미리 막는다
@@ -64,6 +72,8 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
   // 9인 이상 전체 보기는 선수 원을 작게
   const perTeam = Math.max(0, ...sides.map(([l]) => field.filter((t) => t.label === l).length));
   const small = !single && isBigFormat(perTeam);
+  // 9인 이상은 한 팀 보기라도 선수 간격이 좁아 이름을 줄인다(전체 이름은 접근 이름과 선수 시트에 있다)
+  const dense = isBigFormat(perTeam);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>, t: PitchToken) => {
     justDragged.current = false;
@@ -147,7 +157,7 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
 
   return (
     <>
-      <div ref={pitchRef} data-testid="pitch" className={`pitch ${sport} ${single ? "half" : ""}`}>
+      <div ref={pitchRef} data-testid="pitch" className={`pitch @container ${sport} ${single ? "half" : ""}`}>
         {marks}
         {field.map((t) => {
           const side = sideOf.get(t.label) ?? "single";
@@ -183,10 +193,18 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
               </span>
               <span
                 className={`max-w-[76px] truncate text-text [text-shadow:0_1px_3px_#000] ${me ? "font-black" : "font-bold"} ${
-                  small ? "text-[9px]" : "text-[11px]"
+                  small ? "text-[9px]" : dense ? "text-[10px]" : "text-[11px]"
                 }`}
               >
-                {t.name}
+                {dense || shortName(t.name) === t.name ? (
+                  shortName(t.name)
+                ) : (
+                  // 경기장이 380px보다 좁으면(작은 휴대폰) 줄인 이름으로 바꿔 보인다
+                  <>
+                    <span className="@max-[380px]:hidden">{t.name}</span>
+                    <span className="hidden @max-[380px]:inline">{shortName(t.name)}</span>
+                  </>
+                )}
               </span>
             </>
           );
