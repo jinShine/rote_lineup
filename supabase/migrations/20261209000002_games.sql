@@ -702,3 +702,180 @@ grant execute on function
   public.apply_draw(uuid, jsonb, jsonb),
   public.clear_draw(uuid)
 to authenticated;
+
+-- ═════════════════════════ Task 9: 라인업 편집 ═════════════════════════
+-- 규칙
+--   * 받은 선수는 모두 그 경기의 제외되지 않은 참석자이고, 그 쿼터 두 팀 중 한 팀에 배정돼 있어야 한다. 아니면 invalid_slot.
+--   * placements.side_id는 클라이언트 값이 아니라 참석자의 팀(attendees.side_id)에서 정한다.
+--   * 한 경기의 쿼터는 30개까지: too_many_matches.
+
+-- 내부 헬퍼: p_slots = [{attendee_id, role, pos, x, d}]를 검사해 행으로 돌려준다(쓰기는 호출 측이 한다)
+create function public.parse_slots(p_game uuid, p_home uuid, p_away uuid, p_slots jsonb)
+returns table (o_aid uuid, o_side uuid, o_role text, o_pos text, o_x real, o_d real)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_aid  uuid[];
+  v_role text[];
+  v_pos  text[];
+  v_x    real[];
+  v_d    real[];
+begin
+  if jsonb_typeof(p_slots) is distinct from 'array' then
+    raise exception 'invalid_slot';
+  end if;
+
+  begin
+    select coalesce(array_agg((e ->> 'attendee_id')::uuid order by o), '{}'),
+           coalesce(array_agg(e ->> 'role' order by o), '{}'),
+           coalesce(array_agg(nullif(e ->> 'pos', '') order by o), '{}'),
+           coalesce(array_agg((e ->> 'x')::real order by o), '{}'),
+           coalesce(array_agg((e ->> 'd')::real order by o), '{}')
+      into v_aid, v_role, v_pos, v_x, v_d
+      from jsonb_array_elements(p_slots) with ordinality as j(e, o);
+  exception when invalid_text_representation or numeric_value_out_of_range then
+    raise exception 'invalid_slot';
+  end;
+
+  -- 빈 값, 잘못된 role·포지션·좌표, 이 쿼터 두 팀의 (제외되지 않은) 참석자가 아닌 선수
+  if exists (
+    select 1 from unnest(v_aid, v_role, v_pos, v_x, v_d) as s(aid, role, pos, x, d)
+     where s.aid is null or s.role is null or s.role not in ('field', 'bench')
+        or (s.pos is not null and char_length(s.pos) > 10)
+        or s.x is null or s.d is null
+        or not (s.x between 0 and 100) or not (s.d between -0.05 and 1.05)
+        or not exists (
+          select 1 from public.attendees t
+           where t.id = s.aid and t.game_id = p_game and t.excluded_at is null
+             and t.side_id in (p_home, p_away)
+        )
+  ) then
+    raise exception 'invalid_slot';
+  end if;
+  -- 같은 선수 중복 금지
+  if (select count(distinct aid) from unnest(v_aid) as aid) <> cardinality(v_aid) then
+    raise exception 'invalid_slot';
+  end if;
+
+  return query
+    select s.aid, t.side_id, s.role, s.pos, s.x, s.d
+      from unnest(v_aid, v_role, v_pos, v_x, v_d) as s(aid, role, pos, x, d)
+      join public.attendees t on t.id = s.aid;
+end;
+$$;
+
+-- ───────────────────────── RPC: save_slots ─────────────────────────
+-- 받은 선수의 행만 upsert한다(드래그·교체·포지션 변경). 경기는 쿼터에서 찾는다. 새 draft_rev를 돌려준다
+create function public.save_slots(p_match uuid, p_slots jsonb)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game uuid;
+  v_home uuid;
+  v_away uuid;
+  v_rev  int;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select m.game_id, m.home_side_id, m.away_side_id into v_game, v_home, v_away
+    from public.matches m where m.id = p_match;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+
+  if jsonb_typeof(p_slots) is distinct from 'array' then
+    raise exception 'invalid_slot';
+  end if;
+  if jsonb_array_length(p_slots) = 0 then
+    raise exception 'invalid_slot';
+  end if;
+
+  insert into public.placements as p (match_id, side_id, attendee_id, role, position_label, x, d)
+  select p_match, s.o_side, s.o_aid, s.o_role, s.o_pos, s.o_x, s.o_d
+    from public.parse_slots(v_game, v_home, v_away, p_slots) as s
+  on conflict (match_id, attendee_id) do update
+     set side_id = excluded.side_id,
+         role = excluded.role,
+         position_label = excluded.position_label,
+         x = excluded.x,
+         d = excluded.d;
+
+  perform public.bump_game(v_game);
+  select g.draft_rev into v_rev from public.games g where g.id = v_game;
+  return v_rev;
+end;
+$$;
+
+-- ───────────────────────── RPC: add_match ─────────────────────────
+-- 맨 뒤에 쿼터를 하나 붙이고 두 팀의 배치를 함께 넣는다. 배치는 두 팀 선수 전원을 정확히 한 번씩
+create function public.add_match(p_game uuid, p_home text, p_away text, p_slots jsonb)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_home  uuid;
+  v_away  uuid;
+  v_match uuid;
+  v_n     int;
+begin
+  perform public.lock_game_for_member(p_game);
+
+  if (select count(*) from public.matches m where m.game_id = p_game) >= 30 then
+    raise exception 'too_many_matches';
+  end if;
+
+  select s.id into v_home from public.sides s where s.game_id = p_game and s.label = p_home;
+  select s.id into v_away from public.sides s where s.game_id = p_game and s.label = p_away;
+  if v_home is null or v_away is null or v_home = v_away then
+    raise exception 'invalid_pairs';
+  end if;
+
+  insert into public.matches (game_id, order_index, home_side_id, away_side_id)
+  values (
+    p_game,
+    coalesce((select max(m.order_index) + 1 from public.matches m where m.game_id = p_game), 0),
+    v_home,
+    v_away
+  )
+  returning id into v_match;
+
+  insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+  select v_match, s.o_side, s.o_aid, s.o_role, s.o_pos, s.o_x, s.o_d
+    from public.parse_slots(p_game, v_home, v_away, p_slots) as s;
+  get diagnostics v_n = row_count;
+
+  -- parse_slots가 중복·다른 팀을 막았으므로 개수만 맞으면 전원이다. 실패하면 쿼터 추가도 함께 취소된다
+  if v_n <> (
+    select count(*) from public.attendees t
+     where t.game_id = p_game and t.excluded_at is null and t.side_id in (v_home, v_away)
+  ) then
+    raise exception 'invalid_slot';
+  end if;
+
+  perform public.bump_game(p_game);
+  return v_match;
+end;
+$$;
+
+revoke execute on function
+  public.parse_slots(uuid, uuid, uuid, jsonb),
+  public.save_slots(uuid, jsonb),
+  public.add_match(uuid, text, text, jsonb)
+from public, anon;
+
+revoke execute on function public.parse_slots(uuid, uuid, uuid, jsonb) from authenticated;
+
+grant execute on function
+  public.save_slots(uuid, jsonb),
+  public.add_match(uuid, text, text, jsonb)
+to authenticated;

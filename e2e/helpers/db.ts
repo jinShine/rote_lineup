@@ -176,3 +176,49 @@ export async function readDraw(gameId: string) {
   for (const a of attendees ?? []) teamOf[a.name_snapshot] = a.side_id ? (label.get(a.side_id) ?? null) : null;
   return { teamOf, matchCount: matchIds.length, placementCount: count ?? 0 };
 }
+
+export type PlacementRow = { order: number; name: string; label: string; role: string; pos: string | null; x: number | null; d: number | null };
+
+// 테스트 전용: 경기의 모든 배치(쿼터 순서·이름 포함)
+export async function readPlacements(gameId: string): Promise<PlacementRow[]> {
+  const db = admin();
+  const [{ data: matches, error: me }, { data: attendees, error: ae }, { data: sides, error: se }] = await Promise.all([
+    db.from("matches").select("id, order_index").eq("game_id", gameId),
+    db.from("attendees").select("id, name_snapshot").eq("game_id", gameId),
+    db.from("sides").select("id, label").eq("game_id", gameId),
+  ]);
+  if (me || ae || se) throw me ?? ae ?? se;
+  const orderOf = new Map((matches ?? []).map((m) => [m.id, m.order_index as number]));
+  const nameOf = new Map((attendees ?? []).map((a) => [a.id, a.name_snapshot as string]));
+  const labelOf = new Map((sides ?? []).map((s) => [s.id, s.label as string]));
+  const { data, error } = await db
+    .from("placements")
+    .select("match_id, side_id, attendee_id, role, position_label, x, d")
+    .in("match_id", [...orderOf.keys()]);
+  if (error) throw error;
+  return (data ?? []).map((p) => ({
+    order: orderOf.get(p.match_id)!,
+    name: nameOf.get(p.attendee_id)!,
+    label: labelOf.get(p.side_id)!,
+    role: p.role,
+    pos: p.position_label,
+    x: p.x,
+    d: p.d,
+  }));
+}
+
+// 테스트 전용: 한 쿼터의 한 선수 배치를 직접 바꾼다
+export async function updatePlacement(
+  gameId: string,
+  order: number,
+  name: string,
+  patch: { role?: "field" | "bench"; position_label?: string | null; x?: number; d?: number },
+) {
+  const db = admin();
+  const { data: m, error: me } = await db.from("matches").select("id").eq("game_id", gameId).eq("order_index", order).single();
+  if (me) throw me;
+  const { data: a, error: ae } = await db.from("attendees").select("id").eq("game_id", gameId).eq("name_snapshot", name).single();
+  if (ae) throw ae;
+  const { error } = await db.from("placements").update(patch).eq("match_id", m.id).eq("attendee_id", a.id);
+  if (error) throw error;
+}

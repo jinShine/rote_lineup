@@ -1,0 +1,271 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Button } from "@/components/ui/Button";
+import { Header } from "@/components/ui/Header";
+import { TeamBadge } from "@/components/ui/TeamBadge";
+import { useToast } from "@/components/ui/Toast";
+import { Pitch, type PitchToken } from "@/components/game/Pitch";
+import { PlayerActionSheet, type SheetPlayer } from "@/components/game/PlayerActionSheet";
+import { PublishBar } from "@/components/game/PublishBar";
+import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
+import { SaveBadge, type SaveState } from "@/components/game/SaveBadge";
+import { addMatch, copyPrevious, saveSlots } from "@/features/games/actions";
+import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
+import { periodLabel } from "@/lib/game/periods";
+import { swapSlots, type Slot } from "@/lib/game/placements";
+import type { TeamLabel } from "@/lib/teamColors";
+
+type Props = {
+  gameId: string;
+  sport: Sport;
+  periodMode: PeriodMode;
+  format: number;
+  // 쿼터(전후반이면 하프) 길이(분)
+  minutes: number;
+  // 팀 라벨·팀 안 순서(side_order)로 정렬된 참석자
+  attendees: { id: string; name: string; label: TeamLabel }[];
+  matches: QuarterMatch[];
+  slots: Record<string, Slot[]>;
+  draftRev: number;
+  publishedRev: number;
+  everPublished: boolean;
+  backHref: string;
+};
+
+// 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
+type Op = { matchId: string; rows: Slot[] };
+
+const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
+
+// 기존 행을 같은 선수의 새 행으로 바꾼다
+function merge(list: Slot[], rows: Slot[]): Slot[] {
+  const byId = new Map(rows.map((r) => [r.attendeeId, r]));
+  const next = list.map((s) => byId.get(s.attendeeId) ?? s);
+  for (const r of rows) if (!list.some((s) => s.attendeeId === r.attendeeId)) next.push(r);
+  return next;
+}
+
+export function LineupEditor(props: Props) {
+  const { gameId, sport, periodMode, format, minutes, attendees, publishedRev, everPublished, backHref } = props;
+  const toast = useToast();
+
+  const [matches, setMatches] = useState(props.matches);
+  const [slots, setSlots] = useState(props.slots);
+  const [cur, setCur] = useState(0);
+  // 9인 이상 보기 선택. null이면 홈 팀(쿼터를 바꾸면 다시 홈 팀)
+  const [viewPref, setViewPref] = useState<"all" | TeamLabel | null>(null);
+  const [draftRev, setDraftRev] = useState(props.draftRev);
+  const [save, setSave] = useState<SaveState>("saved");
+  const [sheetFor, setSheetFor] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const inflight = useRef(0);
+  const failedOp = useRef<Op | null>(null);
+
+  const match = matches[cur];
+  const curSlots = (match && slots[match.id]) ?? [];
+  const info = new Map(attendees.map((a) => [a.id, a]));
+  const big = isBigFormat(format);
+  const view: "all" | TeamLabel =
+    !big || !match ? "all" : viewPref && (viewPref === "all" || viewPref === match.home || viewPref === match.away) ? viewPref : match.home;
+  const period = (i: number, total = matches.length) => periodLabel(periodMode, i, total);
+
+  const begin = () => {
+    inflight.current += 1;
+    setSave("saving");
+  };
+  const end = () => {
+    inflight.current -= 1;
+    if (inflight.current === 0) setSave(failedOp.current ? "error" : "saved");
+  };
+  const bumpRev = (rev: number) => setDraftRev((r) => Math.max(r, rev));
+
+  // 낙관적으로 바로 그리고 저장한다. 실패하면 그 작업만 되돌리고 [다시 시도]에 남긴다
+  const run = async (op: Op) => {
+    const before = (slots[op.matchId] ?? []).filter((s) => op.rows.some((r) => r.attendeeId === s.attendeeId));
+    setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], op.rows) }));
+    begin();
+    const res = await saveSlots(op.matchId, op.rows);
+    if (res.ok) {
+      bumpRev(res.data.draftRev);
+    } else {
+      setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], before) }));
+      failedOp.current = op;
+    }
+    end();
+  };
+
+  const retry = () => {
+    const op = failedOp.current;
+    if (!op) return;
+    failedOp.current = null;
+    void run(op);
+  };
+
+  const onMove = (id: string, x: number, d: number) => {
+    const s = curSlots.find((p) => p.attendeeId === id);
+    if (!match || !s) return;
+    void run({ matchId: match.id, rows: [{ ...s, x, d }] });
+  };
+
+  const sheetSlot = curSlots.find((s) => s.attendeeId === sheetFor);
+  const sheetInfo = sheetFor ? info.get(sheetFor) : undefined;
+  const sheetPlayer: SheetPlayer | null =
+    sheetSlot && sheetInfo
+      ? { attendeeId: sheetSlot.attendeeId, name: sheetInfo.name, label: sheetInfo.label, role: sheetSlot.role, pos: sheetSlot.pos }
+      : null;
+  const teammates: SheetPlayer[] = sheetPlayer
+    ? attendees
+        .filter((a) => a.label === sheetPlayer.label && a.id !== sheetPlayer.attendeeId)
+        .flatMap((a) => {
+          const s = curSlots.find((p) => p.attendeeId === a.id);
+          return s ? [{ attendeeId: a.id, name: a.name, label: a.label, role: s.role, pos: s.pos }] : [];
+        })
+    : [];
+
+  const onSwap = (other: string) => {
+    if (!match || !sheetPlayer) return;
+    const a = sheetPlayer.attendeeId;
+    const rows = swapSlots(curSlots, a, other).filter((s) => s.attendeeId === a || s.attendeeId === other);
+    setSheetFor(null);
+    toast(`${sheetPlayer.name} ↔ ${info.get(other)?.name ?? ""}`);
+    void run({ matchId: match.id, rows });
+  };
+
+  const onPos = (pos: string) => {
+    if (!match || !sheetPlayer || !sheetSlot) return;
+    setSheetFor(null);
+    toast(`${sheetPlayer.name} · 이번만 ${pos}`);
+    void run({ matchId: match.id, rows: [{ ...sheetSlot, pos }] });
+  };
+
+  const onCopy = async () => {
+    if (!match || busy) return;
+    setBusy(true);
+    begin();
+    const res = await copyPrevious(match.id);
+    if (res.ok) {
+      setSlots((prev) => ({ ...prev, [match.id]: res.data.slots }));
+      bumpRev(res.data.draftRev);
+      toast("이전 배치를 복사했어요");
+    } else {
+      toast(res.reason === "nothing_to_copy" ? "복사할 이전 배치가 없어요" : SAVE_FAILED);
+    }
+    end();
+    setBusy(false);
+  };
+
+  const onAdd = async () => {
+    if (busy) return;
+    setBusy(true);
+    begin();
+    const res = await addMatch(gameId);
+    if (res.ok) {
+      const { match: m, slots: s, draftRev: rev } = res.data;
+      const index = matches.length;
+      setMatches((prev) => [...prev, m]);
+      setSlots((prev) => ({ ...prev, [m.id]: s }));
+      setCur(index);
+      setViewPref(null);
+      bumpRev(rev);
+      toast(`${period(index, index + 1)}을 추가했어요`);
+    } else {
+      toast(res.reason === "too_many_matches" ? "쿼터는 30개까지 만들 수 있어요" : SAVE_FAILED);
+    }
+    end();
+    setBusy(false);
+  };
+
+  const tokens: PitchToken[] = curSlots.flatMap((s) => {
+    const a = info.get(s.attendeeId);
+    return a ? [{ attendeeId: s.attendeeId, name: a.name, label: a.label, role: s.role, pos: s.pos, x: s.x, d: s.d }] : [];
+  });
+
+  return (
+    <>
+      <Header title="라인업" backHref={backHref} right={<SaveBadge state={save} onRetry={retry} />} />
+      <div className="flex-1 px-[18px] pb-[150px]">
+        <QuarterBar
+          matches={matches}
+          current={cur}
+          periodMode={periodMode}
+          onSelect={(i) => {
+            setCur(i);
+            setViewPref(null);
+          }}
+          onAdd={onAdd}
+          adding={busy}
+        />
+
+        {match && (
+          <>
+            <div className="mx-0.5 mb-2 mt-1 flex items-center justify-between text-sm font-extrabold">
+              <span className="flex items-center gap-1.5">
+                <TeamBadge label={match.home} />
+                {match.home}팀
+              </span>
+              <span className="text-[13px] font-semibold text-sub">
+                {period(cur)} · {minutes}분
+              </span>
+              <span className="flex items-center gap-1.5">
+                {match.away}팀
+                <TeamBadge label={match.away} />
+              </span>
+            </div>
+
+            {big && (
+              <div role="group" aria-label="보기" className="mb-2 flex gap-1 rounded-[14px] border border-line bg-card p-[3px]">
+                {([match.home, match.away, "all"] as const).map((k) => {
+                  const on = view === k;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setViewPref(k)}
+                      className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-[10px] text-xs font-bold ${
+                        on ? "bg-card2 text-text shadow-[inset_0_0_0_1.5px_var(--color-lime)]" : "text-sub"
+                      }`}
+                    >
+                      {k !== "all" && <TeamBadge label={k} />}
+                      {k === "all" ? "전체" : `${k}팀만`}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <Pitch
+              sport={sport}
+              view={view}
+              home={match.home}
+              away={match.away}
+              tokens={tokens}
+              editable
+              onMove={onMove}
+              onTap={setSheetFor}
+            />
+
+            <Button variant="secondary" size="sm" className="mt-2.5 w-full" disabled={busy} onClick={onCopy}>
+              ⧉ 이전 배치 복사
+            </Button>
+          </>
+        )}
+      </div>
+
+      {/* TODO(Task 11): 게시·공유 연결 */}
+      <PublishBar draftRev={draftRev} publishedRev={publishedRev} everPublished={everPublished} />
+
+      <PlayerActionSheet
+        player={sheetPlayer}
+        teammates={teammates}
+        periodText={match ? period(cur) : ""}
+        periodMode={periodMode}
+        sport={sport}
+        onClose={() => setSheetFor(null)}
+        onSwap={onSwap}
+        onPos={onPos}
+      />
+    </>
+  );
+}

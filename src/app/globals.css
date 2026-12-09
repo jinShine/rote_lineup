@@ -71,6 +71,103 @@ body {
   }
 }
 
+/* 라인업 경기장(프로토타입 v3 .pitch). 선은 CSS 테두리로 그린다 */
+@layer components {
+  .pitch {
+    position: relative;
+    height: 430px;
+    overflow: hidden;
+    border-radius: 18px;
+    border: 1px solid #1c3424;
+    background: radial-gradient(ellipse at 50% 50%, #17321f, #0e2015);
+    touch-action: none;
+  }
+  .pitch.soccer {
+    height: 470px;
+  }
+  .pitch .ln {
+    position: absolute;
+    border: 1.5px solid rgba(255, 255, 255, 0.2);
+    pointer-events: none;
+  }
+  .pitch .mid {
+    left: 5%;
+    right: 5%;
+    top: 50%;
+    border-width: 1.5px 0 0;
+  }
+  .pitch .cc {
+    left: 50%;
+    top: 50%;
+    width: 70px;
+    height: 70px;
+    margin: -35px 0 0 -35px;
+    border-radius: 50%;
+  }
+  .pitch.half .cc {
+    top: 0;
+  }
+  /* 풋살: 반원형 박스 */
+  .pitch .bxT {
+    left: 28%;
+    right: 28%;
+    top: 0;
+    height: 11%;
+    border-top: 0;
+    border-radius: 0 0 40px 40px;
+  }
+  .pitch .bxB {
+    left: 28%;
+    right: 28%;
+    bottom: 0;
+    height: 11%;
+    border-bottom: 0;
+    border-radius: 40px 40px 0 0;
+  }
+  /* 축구: 페널티 박스 + 골 에어리어 */
+  .pitch.soccer .bxT,
+  .pitch.soccer .bxB {
+    left: 20%;
+    right: 20%;
+    height: 15%;
+    border-radius: 0;
+  }
+  .pitch .gaT {
+    left: 37%;
+    right: 37%;
+    top: 0;
+    height: 5%;
+    border-top: 0;
+  }
+  .pitch .gaB {
+    left: 37%;
+    right: 37%;
+    bottom: 0;
+    height: 5%;
+    border-bottom: 0;
+  }
+  .pitch.half .bxB {
+    height: 8%;
+  }
+  .pitch.half.soccer .bxB {
+    height: 12%;
+  }
+  .save-pulse {
+    animation: save-pulse 1s infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .save-pulse {
+      animation: none;
+    }
+  }
+}
+
+@keyframes save-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 @keyframes ladder-draw {
   to {
     stroke-dashoffset: 0;

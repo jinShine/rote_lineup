@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { Pitch, type PitchToken } from "@/components/game/Pitch";
+import { fromTop } from "@/lib/game/placements";
+
+const tokens: PitchToken[] = [
+  { attendeeId: "a1", name: "김민수", label: "A", role: "field", pos: "GK", x: 50, d: 0.03 },
+  { attendeeId: "a2", name: "이준호", label: "A", role: "field", pos: "FW", x: 30, d: 0.8 },
+  { attendeeId: "a3", name: "최유리", label: "A", role: "bench", pos: null, x: 0, d: 0 },
+  { attendeeId: "b1", name: "박서진", label: "B", role: "field", pos: "DF", x: 70, d: 0.4 },
+  { attendeeId: "b2", name: "정하늘", label: "B", role: "bench", pos: null, x: 0, d: 0 },
+];
+
+// 경기장 크기: 200 × 400(px), 왼쪽 위 (0, 0)
+const RECT = { left: 0, top: 0, width: 200, height: 400, right: 200, bottom: 400, x: 0, y: 0, toJSON: () => ({}) };
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(RECT as DOMRect);
+});
+afterEach(() => vi.restoreAllMocks());
+
+function setup(props: Partial<React.ComponentProps<typeof Pitch>> = {}) {
+  const onMove = vi.fn();
+  const onTap = vi.fn();
+  render(
+    <Pitch sport="futsal" view="all" home="A" away="B" tokens={tokens} editable onMove={onMove} onTap={onTap} {...props} />,
+  );
+  return { onMove, onTap };
+}
+
+const token = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+
+// 포인터로 끌고 놓은 뒤, 브라우저처럼 click까지 보낸다
+function drag(el: HTMLElement, from: [number, number], to: [number, number]) {
+  fireEvent.pointerDown(el, { pointerId: 1, clientX: from[0], clientY: from[1], button: 0 });
+  fireEvent.pointerMove(el, { pointerId: 1, clientX: to[0], clientY: to[1] });
+  fireEvent.pointerUp(el, { pointerId: 1, clientX: to[0], clientY: to[1] });
+  fireEvent.click(el, { detail: 1 });
+}
+
+describe("Pitch", () => {
+  it("5px 이하로 움직이면 탭: onTap만 불린다", () => {
+    const { onMove, onTap } = setup();
+    drag(token("김민수"), [100, 20], [103, 24]);
+    expect(onTap).toHaveBeenCalledWith("a1");
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("5px보다 크게 움직이면 onMove(x, fromTop으로 계산한 d)가 불리고 탭은 아니다", () => {
+    const { onMove, onTap } = setup();
+    // 원정(B)은 아래쪽 진영: y = 300/400 = 75%
+    drag(token("박서진"), [140, 300], [60, 300]);
+    expect(onTap).not.toHaveBeenCalled();
+    expect(onMove).toHaveBeenCalledTimes(1);
+    const [id, x, d] = onMove.mock.calls[0];
+    expect(id).toBe("b1");
+    expect(x).toBeCloseTo(30, 1);
+    expect(d).toBeCloseTo(fromTop(75, "bottom"), 2);
+  });
+
+  it("홈 팀은 위쪽 진영 기준으로 d를 계산한다", () => {
+    const { onMove } = setup();
+    drag(token("이준호"), [60, 160], [60, 100]);
+    expect(onMove.mock.calls[0][2]).toBeCloseTo(fromTop(25, "top"), 2);
+  });
+
+  it("상대 진영 깊숙이 끌면 그 팀이 갈 수 있는 깊이(d ≤ 1.05)에서 멈춘다", () => {
+    const { onMove } = setup();
+    // 홈(위쪽) 선수를 아래 끝까지
+    drag(token("이준호"), [60, 160], [60, 390]);
+    expect(onMove.mock.calls[0][2]).toBeCloseTo(1.05, 2);
+  });
+
+  it("경기장 밖으로 끌어도 안쪽으로 제한된다", () => {
+    const { onMove } = setup();
+    drag(token("박서진"), [140, 300], [900, 900]);
+    const [, x, d] = onMove.mock.calls[0];
+    expect(x).toBeLessThanOrEqual(100);
+    expect(d).toBeGreaterThanOrEqual(-0.05);
+  });
+
+  it("한 팀 보기는 'single' 기준으로 d를 계산한다", () => {
+    const { onMove } = setup({ view: "A" });
+    drag(token("이준호"), [60, 100], [60, 200]);
+    expect(onMove.mock.calls[0][2]).toBeCloseTo(fromTop(50, "single"), 2);
+    // 한 팀 보기에는 다른 팀 선수가 없다
+    expect(screen.queryByRole("button", { name: /^박서진/ })).toBeNull();
+  });
+
+  it("선수 원마다 팀 글자 배지와 포지션 글자가 있다", () => {
+    setup();
+    for (const [name, label, pos] of [
+      ["김민수", "A", "GK"],
+      ["이준호", "A", "FW"],
+      ["박서진", "B", "DF"],
+    ]) {
+      const el = token(name);
+      expect(within(el).getByText(label)).toBeInTheDocument();
+      expect(within(el).getByText(pos)).toBeInTheDocument();
+      expect(within(el).getByText(name)).toBeInTheDocument();
+    }
+  });
+
+  it("벤치 선수는 경기장 아래 '벤치' 줄에 팀 배지와 함께 칩으로 나온다", () => {
+    const { onTap } = setup();
+    const bench = screen.getByRole("group", { name: "벤치" });
+    expect(within(bench).getByText("벤치")).toBeInTheDocument();
+    const chip = within(bench).getByRole("button", { name: /최유리/ });
+    expect(within(chip).getByRole("img", { name: "A팀" })).toBeInTheDocument();
+    expect(within(bench).getByRole("button", { name: /정하늘/ })).toBeInTheDocument();
+    // 벤치 선수는 경기장 위 원으로 그리지 않는다
+    expect(screen.getByTestId("pitch").textContent).not.toContain("최유리");
+    fireEvent.click(chip);
+    expect(onTap).toHaveBeenCalledWith("a3");
+  });
+
+  it("editable=false면 끌어도 onMove를 부르지 않는다", () => {
+    const { onMove } = setup({ editable: false });
+    drag(token("박서진"), [140, 300], [60, 300]);
+    expect(onMove).not.toHaveBeenCalled();
+  });
+});

@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(115);
+select plan(148);
 
 insert into auth.users (id, email) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'g-owner@test.local'),
@@ -623,6 +623,222 @@ select lives_ok(
 );
 reset role;
 
+-- ───────── 라인업: save_slots · add_match (Task 9) ─────────
+-- 준비(postgres): 3팀 경기 L(A: 라1·라2, B: 라3·라4, C: 라5, A팀이지만 제외된 라제), 쿼터 0(A-B) 배치 4행
+reset role;
+do $$ declare v_g uuid; v_a uuid; v_b uuid; v_c uuid; v_m0 uuid; begin
+  insert into public.games (team_id, starts_at, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, created_by)
+    values (current_setting('t.team')::uuid, now(), 'futsal', 'quarter', 5, 3, 15, 120, 15, 'eeeeeeee-0000-0000-0000-000000000001')
+    returning id into v_g;
+  insert into public.sides (game_id, label) values (v_g, 'A') returning id into v_a;
+  insert into public.sides (game_id, label) values (v_g, 'B') returning id into v_b;
+  insert into public.sides (game_id, label) values (v_g, 'C') returning id into v_c;
+  insert into public.matches (game_id, order_index, home_side_id, away_side_id) values (v_g, 0, v_a, v_b) returning id into v_m0;
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot, side_id, side_order)
+    values (v_g, current_setting('t.team')::uuid, '라1', '라1', v_a, 0),
+           (v_g, current_setting('t.team')::uuid, '라2', '라2', v_a, 1),
+           (v_g, current_setting('t.team')::uuid, '라3', '라3', v_b, 0),
+           (v_g, current_setting('t.team')::uuid, '라4', '라4', v_b, 1),
+           (v_g, current_setting('t.team')::uuid, '라5', '라5', v_c, 0);
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot, side_id, side_order, excluded_at)
+    values (v_g, current_setting('t.team')::uuid, '라제', '라제', v_a, 2, now());
+  -- 라2는 일부러 배치가 없다(upsert의 insert 경로 검사)
+  insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    select v_m0, a.side_id, a.id, 'field', 'DF', 50, 0.4
+      from public.attendees a where a.game_id = v_g and a.name_snapshot in ('라1', '라3', '라4');
+  perform set_config('t.lg', v_g::text, true);
+  perform set_config('t.lm0', v_m0::text, true);
+  perform set_config('t.lsb', v_b::text, true);
+  perform set_config('t.l1', (select id::text from public.attendees where game_id = v_g and name_snapshot = '라1'), true);
+  perform set_config('t.l2', (select id::text from public.attendees where game_id = v_g and name_snapshot = '라2'), true);
+  perform set_config('t.l3', (select id::text from public.attendees where game_id = v_g and name_snapshot = '라3'), true);
+  perform set_config('t.l4', (select id::text from public.attendees where game_id = v_g and name_snapshot = '라4'), true);
+  perform set_config('t.l5', (select id::text from public.attendees where game_id = v_g and name_snapshot = '라5'), true);
+  perform set_config('t.lx', (select id::text from public.attendees where game_id = v_g and name_snapshot = '라제'), true);
+  -- 정상 입력 한 행: 라1을 FW로 옮긴다. side_id는 일부러 B팀 값을 넣는다(무시되어야 한다)
+  perform set_config('t.lslot', jsonb_build_array(jsonb_build_object(
+    'attendee_id', (select id from public.attendees where game_id = v_g and name_snapshot = '라1'),
+    'side_id', v_b, 'role', 'field', 'pos', 'FW', 'x', 30, 'd', 0.8
+  ))::text, true);
+end $$;
+
+set local role authenticated;
+set local request.jwt.claims = '{"role":"authenticated"}';
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, current_setting('t.lslot')::jsonb) $$,
+  'P0001', 'not_authenticated', '로그인 없이 save_slots → not_authenticated'
+);
+
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000003","role":"authenticated"}';
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, current_setting('t.lslot')::jsonb) $$,
+  'P0001', 'not_member', 'outsider: save_slots → not_member'
+);
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'B', 'C', '[]'::jsonb) $$,
+  'P0001', 'not_member', 'outsider: add_match → not_member'
+);
+
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select throws_ok(
+  $$ select public.save_slots('00000000-0000-0000-0000-000000000000'::uuid, current_setting('t.lslot')::jsonb) $$,
+  'P0001', 'not_found', '없는 쿼터 save_slots → not_found'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid,
+       jsonb_set(current_setting('t.lslot')::jsonb, '{0,attendee_id}', to_jsonb(current_setting('t.l5')))) $$,
+  'P0001', 'invalid_slot', 'save_slots: 이 쿼터에 없는 팀(C) 선수 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid,
+       jsonb_set(current_setting('t.lslot')::jsonb, '{0,attendee_id}', to_jsonb(current_setting('t.ha')))) $$,
+  'P0001', 'invalid_slot', 'save_slots: 다른 경기 참석자 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid,
+       jsonb_set(current_setting('t.lslot')::jsonb, '{0,attendee_id}', to_jsonb(current_setting('t.lx')))) $$,
+  'P0001', 'invalid_slot', 'save_slots: 제외된 참석자 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid,
+       jsonb_set(current_setting('t.lslot')::jsonb, '{0,attendee_id}', '"not-a-uuid"')) $$,
+  'P0001', 'invalid_slot', 'save_slots: uuid가 아닌 값 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid,
+       current_setting('t.lslot')::jsonb || current_setting('t.lslot')::jsonb) $$,
+  'P0001', 'invalid_slot', 'save_slots: 같은 선수 두 번 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, jsonb_set(current_setting('t.lslot')::jsonb, '{0,role}', '"keeper"')) $$,
+  'P0001', 'invalid_slot', 'save_slots: 잘못된 role → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, jsonb_set(current_setting('t.lslot')::jsonb, '{0,pos}', '"ABCDEFGHIJK"')) $$,
+  'P0001', 'invalid_slot', 'save_slots: 10자 넘는 포지션 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, jsonb_set(current_setting('t.lslot')::jsonb, '{0,x}', '101')) $$,
+  'P0001', 'invalid_slot', 'save_slots: x 범위 밖 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, jsonb_set(current_setting('t.lslot')::jsonb, '{0,d}', '1.2')) $$,
+  'P0001', 'invalid_slot', 'save_slots: d 범위 밖 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, '{}'::jsonb) $$,
+  'P0001', 'invalid_slot', 'save_slots: 배열이 아님 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, '[]'::jsonb) $$,
+  'P0001', 'invalid_slot', 'save_slots: 빈 배열 → invalid_slot'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.lg')::uuid)
+  + (select count(*)::int from public.placements where match_id = current_setting('t.lm0')::uuid and position_label <> 'DF'),
+  0, '실패한 save_slots는 아무것도 바꾸지 않는다'
+);
+
+select is(
+  public.save_slots(current_setting('t.lm0')::uuid, current_setting('t.lslot')::jsonb),
+  1, 'member: save_slots 성공 → 새 draft_rev(1)를 돌려준다'
+);
+select results_eq(
+  $$ select p.role, p.position_label, p.x, p.d, s.label from public.placements p join public.sides s on s.id = p.side_id
+      where p.match_id = current_setting('t.lm0')::uuid and p.attendee_id = current_setting('t.l1')::uuid $$,
+  $$ values ('field'::text, 'FW'::text, 30::real, 0.8::real, 'A'::text) $$,
+  'save_slots: 받은 행만 고치고 side_id는 참석자의 팀(A)에서 정한다'
+);
+select is(
+  public.save_slots(current_setting('t.lm0')::uuid, jsonb_build_array(
+    jsonb_build_object('attendee_id', current_setting('t.l2'), 'role', 'bench', 'pos', null, 'x', 0, 'd', 0),
+    jsonb_build_object('attendee_id', current_setting('t.l3'), 'role', 'field', 'pos', '', 'x', 70, 'd', 0.3)
+  )),
+  2, 'member: 여러 행 save_slots(배치 없던 선수 포함) 성공'
+);
+select results_eq(
+  $$ select a.name_snapshot, p.role, p.position_label, s.label from public.placements p
+       join public.attendees a on a.id = p.attendee_id join public.sides s on s.id = p.side_id
+      where p.match_id = current_setting('t.lm0')::uuid order by a.name_snapshot $$,
+  $$ values ('라1'::text, 'field'::text, 'FW'::text, 'A'::text), ('라2', 'bench', null, 'A'), ('라3', 'field', null, 'B'), ('라4', 'field', 'DF', 'B') $$,
+  'save_slots: 없던 행은 새로 넣고(upsert), 빈 포지션은 null'
+);
+
+-- add_match
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'B', 'B', '[]'::jsonb) $$,
+  'P0001', 'invalid_pairs', 'add_match: 같은 팀끼리 → invalid_pairs'
+);
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'B', 'D', '[]'::jsonb) $$,
+  'P0001', 'invalid_pairs', 'add_match: 없는 팀 라벨 → invalid_pairs'
+);
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'B', 'C', jsonb_build_array(
+       jsonb_build_object('attendee_id', current_setting('t.l3'), 'role', 'field', 'pos', 'GK', 'x', 50, 'd', 0.03),
+       jsonb_build_object('attendee_id', current_setting('t.l4'), 'role', 'field', 'pos', 'DF', 'x', 50, 'd', 0.4),
+       jsonb_build_object('attendee_id', current_setting('t.l1'), 'role', 'field', 'pos', 'FW', 'x', 50, 'd', 0.8))) $$,
+  'P0001', 'invalid_slot', 'add_match: B-C 쿼터에 A팀 선수 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'B', 'C', jsonb_build_array(
+       jsonb_build_object('attendee_id', current_setting('t.l3'), 'role', 'field', 'pos', 'GK', 'x', 50, 'd', 0.03),
+       jsonb_build_object('attendee_id', current_setting('t.l5'), 'role', 'field', 'pos', 'GK', 'x', 50, 'd', 0.03))) $$,
+  'P0001', 'invalid_slot', 'add_match: 두 팀 선수 중 한 명이 빠짐 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'B', 'C', jsonb_build_array(
+       jsonb_build_object('attendee_id', current_setting('t.l3'), 'role', 'field', 'pos', 'GK', 'x', 500, 'd', 0.03),
+       jsonb_build_object('attendee_id', current_setting('t.l4'), 'role', 'field', 'pos', 'DF', 'x', 50, 'd', 0.4),
+       jsonb_build_object('attendee_id', current_setting('t.l5'), 'role', 'field', 'pos', 'GK', 'x', 50, 'd', 0.03))) $$,
+  'P0001', 'invalid_slot', 'add_match: 범위 밖 좌표 → invalid_slot'
+);
+select is(
+  (select count(*)::int from public.matches where game_id = current_setting('t.lg')::uuid)
+  + (select draft_rev from public.games where id = current_setting('t.lg')::uuid),
+  1 + 2, '실패한 add_match는 쿼터도 draft_rev도 바꾸지 않는다'
+);
+select lives_ok(
+  $$ select set_config('t.lm1', public.add_match(current_setting('t.lg')::uuid, 'B', 'C', jsonb_build_array(
+       jsonb_build_object('attendee_id', current_setting('t.l3'), 'side_id', current_setting('t.lsb'), 'role', 'field', 'pos', 'GK', 'x', 50, 'd', 0.03),
+       jsonb_build_object('attendee_id', current_setting('t.l4'), 'role', 'bench', 'pos', null, 'x', 0, 'd', 0),
+       jsonb_build_object('attendee_id', current_setting('t.l5'), 'role', 'field', 'pos', 'GK', 'x', 50, 'd', 0.03)))::text, true) $$,
+  'member: add_match 성공'
+);
+select results_eq(
+  $$ select m.order_index, h.label, a.label from public.matches m
+       join public.sides h on h.id = m.home_side_id join public.sides a on a.id = m.away_side_id
+      where m.id = current_setting('t.lm1')::uuid $$,
+  $$ values (1, 'B'::text, 'C'::text) $$,
+  'add_match: 새 쿼터는 맨 뒤 order_index(1)에 붙는다'
+);
+select results_eq(
+  $$ select a.name_snapshot, p.role, s.label from public.placements p
+       join public.attendees a on a.id = p.attendee_id join public.sides s on s.id = p.side_id
+      where p.match_id = current_setting('t.lm1')::uuid order by a.name_snapshot $$,
+  $$ values ('라3'::text, 'field'::text, 'B'::text), ('라4', 'bench', 'B'), ('라5', 'field', 'C') $$,
+  'add_match: 두 팀 배치가 함께 저장되고 side_id는 참석자의 팀'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.lg')::uuid),
+  3, 'add_match → draft_rev + 1'
+);
+
+-- 쿼터 30개 제한
+reset role;
+insert into public.matches (game_id, order_index, home_side_id, away_side_id)
+select current_setting('t.lg')::uuid, i, h.id, a.id
+  from generate_series(2, 29) as i
+  join public.sides h on h.game_id = current_setting('t.lg')::uuid and h.label = 'A'
+  join public.sides a on a.game_id = current_setting('t.lg')::uuid and a.label = 'B';
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'A', 'B', '[]'::jsonb) $$,
+  'P0001', 'too_many_matches', '쿼터 30개에서 add_match → too_many_matches'
+);
+reset role;
+
 -- ───────── anon ─────────
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
@@ -656,6 +872,14 @@ select throws_ok(
 select throws_ok(
   $$ select public.clear_draw(current_setting('t.dg')::uuid) $$,
   '42501', null, 'anon: clear_draw 실행 불가'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.lm0')::uuid, '[]'::jsonb) $$,
+  '42501', null, 'anon: save_slots 실행 불가'
+);
+select throws_ok(
+  $$ select public.add_match(current_setting('t.lg')::uuid, 'A', 'B', '[]'::jsonb) $$,
+  '42501', null, 'anon: add_match 실행 불가'
 );
 
 select * from finish();

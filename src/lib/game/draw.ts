@@ -1,6 +1,6 @@
 import type { TeamLabel } from "@/lib/teamColors";
 import type { TeamCount } from "./formats";
-import { defaultSlots } from "./placements";
+import { defaultSlots, type Slot } from "./placements";
 
 const LABELS: TeamLabel[] = ["A", "B", "C"];
 
@@ -58,23 +58,38 @@ export type DrawSlot = {
 };
 export type DrawMatch = { id: string; home: TeamLabel; away: TeamLabel };
 
-// 팀 배정과 모든 쿼터의 기본 배치를 만든다. matches는 order_index 순서.
-// 팀의 출전 회차(appearance)는 그 팀이 앞선 쿼터에 나온 횟수다
+type Pairing = { home: TeamLabel; away: TeamLabel };
+type PresetSlot = { pos: string; x: number; d: number };
+
+// 쿼터 m의 두 팀(홈 → 원정) 기본 배치. 팀의 출전 회차(appearance)는 그 팀이 앞선 쿼터(prior)에 나온 횟수다
+export function matchDefaultSlots(
+  teams: Record<TeamLabel, string[]>,
+  prior: Pairing[],
+  m: Pairing,
+  preset: PresetSlot[],
+): Slot[] {
+  return [m.home, m.away].flatMap((label) => {
+    const appearance = prior.filter((p) => p.home === label || p.away === label).length;
+    return defaultSlots(teams[label], preset, appearance);
+  });
+}
+
+// 팀 배정과 모든 쿼터의 기본 배치를 만든다. matches는 order_index 순서
 export function buildDrawPayload(
   teams: Record<TeamLabel, string[]>,
   matches: DrawMatch[],
-  preset: { pos: string; x: number; d: number }[],
+  preset: PresetSlot[],
 ): { assign: DrawAssign[]; slots: DrawSlot[] } {
   const assign = LABELS.flatMap((label) => teams[label].map((id, order) => ({ attendee_id: id, label, order })));
-  const appearance: Record<TeamLabel, number> = { A: 0, B: 0, C: 0 };
-  const slots: DrawSlot[] = [];
-  for (const m of matches) {
-    for (const label of [m.home, m.away]) {
-      for (const s of defaultSlots(teams[label], preset, appearance[label])) {
-        slots.push({ match_id: m.id, attendee_id: s.attendeeId, role: s.role, pos: s.pos, x: s.x, d: s.d });
-      }
-      appearance[label]++;
-    }
-  }
+  const slots: DrawSlot[] = matches.flatMap((m, i) =>
+    matchDefaultSlots(teams, matches.slice(0, i), m, preset).map((s) => ({
+      match_id: m.id,
+      attendee_id: s.attendeeId,
+      role: s.role,
+      pos: s.pos,
+      x: s.x,
+      d: s.d,
+    })),
+  );
   return { assign, slots };
 }

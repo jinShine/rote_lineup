@@ -1,0 +1,175 @@
+import { expect, test, type Page } from "@playwright/test";
+import { loginAs } from "./helpers/login";
+import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
+import { readPlacements, seedAttendees, seedPlayers, updatePlacement } from "./helpers/db";
+
+// 12명 → 5대5 두 팀, 팀마다 6명(쿼터마다 1명 벤치)
+const NAMES = ["김민수", "이준호", "박서진", "최유리", "정하늘", "강도윤", "윤서아", "임지후", "한예린", "오시우", "서하준", "신유나"];
+
+async function setupLineup(name: string) {
+  const teamId = await createTeamAs("owner", name);
+  await seedPlayers(teamId, NAMES);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5 });
+  await seedAttendees(gameId, teamId, NAMES);
+  await drawGameAs("owner", gameId);
+  return { teamId, gameId, href: `/t/${teamId}/g/${gameId}/lineup` };
+}
+
+const pitchToken = (page: Page, name: string) => page.getByTestId("pitch").getByRole("button", { name: new RegExp(`^${name},`) });
+const quarterChips = (page: Page) => page.getByRole("navigation", { name: "쿼터 목록" }).getByRole("button", { name: /^\d+Q/ });
+
+async function center(page: Page, name: string) {
+  const box = await pitchToken(page, name).boundingBox();
+  if (!box) throw new Error(`token not visible: ${name}`);
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test("추첨 전이면 팀 추첨으로 보낸다", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "라인업 전 FC");
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5 });
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw`);
+});
+
+test("선수를 끌어 놓으면 저장되고 새로고침해도 위치가 유지된다", async ({ page }) => {
+  const { gameId, href } = await setupLineup("드래그 FC");
+  await loginAs(page, "owner");
+  await page.goto(href);
+
+  await expect(page.getByRole("heading", { name: "라인업" })).toBeVisible();
+  await expect(quarterChips(page).first()).toHaveAttribute("aria-current", "true");
+  await expect(page.getByText("라인업을 다 짰으면 게시하세요")).toBeVisible();
+  // 벤치 줄: 팀마다 1명
+  await expect(page.getByRole("group", { name: "벤치" }).getByRole("button")).toHaveCount(2);
+
+  const before = await readPlacements(gameId);
+  // 홈(A)은 위쪽 진영. 수비수를 오른쪽 아래로 옮긴다(하프라인 안쪽)
+  const target = before.find((p) => p.order === 0 && p.label === "A" && p.role === "field" && p.pos === "DF")!;
+  const from = await center(page, target.name);
+  const to = { x: from.x + 40, y: from.y + 50 };
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+
+  // 탭이 아니므로 시트가 열리지 않는다
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect
+    .poll(async () => (await readPlacements(gameId)).find((p) => p.order === 0 && p.name === target.name)!.x)
+    .not.toBe(target.x);
+  await expect(page.getByText("저장됨")).toBeVisible();
+  const saved = (await readPlacements(gameId)).find((p) => p.order === 0 && p.name === target.name)!;
+  expect(saved.role).toBe("field");
+  expect(saved.pos).toBe(target.pos);
+  expect(saved.d).not.toBe(target.d);
+
+  await page.reload();
+  const after = await center(page, target.name);
+  expect(Math.abs(after.x - to.x)).toBeLessThan(3);
+  expect(Math.abs(after.y - to.y)).toBeLessThan(3);
+});
+
+test("선수 교체: 같은 팀 선수와 자리를 바꾸고, 이 쿼터 포지션만 바꾼다", async ({ page }) => {
+  const { gameId, href } = await setupLineup("교체 FC");
+  await loginAs(page, "owner");
+  await page.goto(href);
+
+  const q0 = (await readPlacements(gameId)).filter((p) => p.order === 0);
+  const [a, b] = q0.filter((p) => p.label === "A" && p.role === "field");
+  const benchA = q0.find((p) => p.label === "A" && p.role === "bench")!;
+
+  await pitchToken(page, a.name).click();
+  const sheet = page.getByRole("dialog", { name: a.name });
+  await expect(sheet.getByText("A팀 · 1Q")).toBeVisible();
+  await expect(sheet.getByText("이 쿼터 포지션 변경")).toBeVisible();
+  await expect(sheet.getByText("프로필의 주 포지션은 그대로예요")).toBeVisible();
+  await sheet.getByRole("button", { name: /선수 교체/ }).click();
+
+  const swap = page.getByRole("dialog", { name: `${a.name} ↔ 누구와 바꿀까요?` });
+  await expect(swap.getByText("1Q 자리만 바뀌어요")).toBeVisible();
+  // 같은 팀 5명, 벤치 선수에는 "벤치" 표시
+  await expect(swap.getByRole("button")).toHaveCount(5);
+  await expect(swap.getByRole("button", { name: new RegExp(benchA.name) })).toContainText("벤치");
+  await swap.getByRole("button", { name: new RegExp(`^${b.name}`) }).click();
+  await expect(page.getByText(`${a.name} ↔ ${b.name}`)).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const rows = (await readPlacements(gameId)).filter((p) => p.order === 0);
+      const na = rows.find((p) => p.name === a.name)!;
+      const nb = rows.find((p) => p.name === b.name)!;
+      return [na.x, na.d, na.pos, nb.x, nb.d, nb.pos];
+    })
+    .toEqual([b.x, b.d, b.pos, a.x, a.d, a.pos]);
+
+  // 벤치 선수와 교체: 벤치 칩을 눌러 경기장 선수와 바꾼다
+  await page.getByRole("group", { name: "벤치" }).getByRole("button", { name: new RegExp(`^${benchA.name},`) }).click();
+  await page.getByRole("dialog", { name: benchA.name }).getByRole("button", { name: /선수 교체/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: new RegExp(`^${a.name}`) }).click();
+  await expect(pitchToken(page, benchA.name)).toBeVisible();
+  await expect(page.getByRole("group", { name: "벤치" }).getByRole("button", { name: new RegExp(`^${a.name},`) })).toBeVisible();
+  await expect
+    .poll(async () => (await readPlacements(gameId)).find((p) => p.order === 0 && p.name === a.name)!.role)
+    .toBe("bench");
+
+  // 포지션 변경
+  await pitchToken(page, b.name).click();
+  await page.getByRole("dialog", { name: b.name }).getByRole("button", { name: /이 쿼터 포지션 변경/ }).click();
+  await page.getByRole("dialog", { name: `${b.name} · 1Q 포지션` }).getByRole("button", { name: "MF" }).click();
+  await expect(page.getByText(`${b.name} · 이번만 MF`)).toBeVisible();
+  await expect(pitchToken(page, b.name)).toContainText("MF");
+  await expect
+    .poll(async () => (await readPlacements(gameId)).find((p) => p.order === 0 && p.name === b.name)!.pos)
+    .toBe("MF");
+});
+
+test("쿼터를 추가하면 칩이 늘고 새 쿼터가 선택된다", async ({ page }) => {
+  const { gameId, href } = await setupLineup("추가 FC");
+  await loginAs(page, "owner");
+  await page.goto(href);
+
+  // count()는 기다리지 않으므로 칩이 보일 때까지 먼저 기다린다
+  await expect(quarterChips(page).first()).toBeVisible();
+  const n = await quarterChips(page).count();
+  expect(n).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "＋ 쿼터 추가" }).click();
+  await expect(page.getByText(`${n + 1}Q을 추가했어요`)).toBeVisible();
+  await expect(quarterChips(page)).toHaveCount(n + 1);
+  await expect(quarterChips(page).nth(n)).toHaveAttribute("aria-current", "true");
+  await expect(page.getByText(`${n + 1}Q · 15분`)).toBeVisible();
+
+  // 새 쿼터에는 두 팀 12명의 배치가 저장된다(벤치 2명)
+  const rows = (await readPlacements(gameId)).filter((p) => p.order === n);
+  expect(rows).toHaveLength(12);
+  expect(rows.filter((p) => p.role === "bench")).toHaveLength(2);
+
+  await page.reload();
+  await expect(quarterChips(page)).toHaveCount(n + 1);
+});
+
+test("2Q에서 이전 배치 복사, 1Q에는 복사할 배치가 없다", async ({ page }) => {
+  const { gameId, href } = await setupLineup("복사 FC");
+  const q0 = (await readPlacements(gameId)).filter((p) => p.order === 0);
+  const mover = q0.find((p) => p.label === "B" && p.role === "field" && p.pos !== "GK")!;
+  await updatePlacement(gameId, 0, mover.name, { x: 11, d: 0.55, position_label: "FW" });
+
+  await loginAs(page, "owner");
+  await page.goto(href);
+
+  await page.getByRole("button", { name: "⧉ 이전 배치 복사" }).click();
+  await expect(page.getByText("복사할 이전 배치가 없어요")).toBeVisible();
+
+  await quarterChips(page).nth(1).click();
+  await expect(quarterChips(page).nth(1)).toHaveAttribute("aria-current", "true");
+  await page.getByRole("button", { name: "⧉ 이전 배치 복사" }).click();
+  await expect(page.getByText("이전 배치를 복사했어요")).toBeVisible();
+
+  const rows = await readPlacements(gameId);
+  const key = (p: { name: string }) => p.name;
+  const first = rows.filter((p) => p.order === 0).sort((x, y) => key(x).localeCompare(key(y)));
+  const second = rows.filter((p) => p.order === 1).sort((x, y) => key(x).localeCompare(key(y)));
+  expect(second.map((p) => [p.name, p.role, p.pos, p.x, p.d])).toEqual(first.map((p) => [p.name, p.role, p.pos, p.x, p.d]));
+  await expect(pitchToken(page, mover.name)).toContainText("FW");
+});

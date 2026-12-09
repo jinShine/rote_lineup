@@ -1,0 +1,216 @@
+"use client";
+
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { TeamBadge } from "@/components/ui/TeamBadge";
+import { isBigFormat, type Sport } from "@/lib/game/formats";
+import { fromTop, toTop } from "@/lib/game/placements";
+import { TEAM_COLORS, textOn, type TeamLabel } from "@/lib/teamColors";
+
+export type PitchToken = {
+  attendeeId: string;
+  name: string;
+  label: TeamLabel;
+  role: "field" | "bench";
+  pos: string | null;
+  x: number;
+  d: number;
+};
+
+type Side = "top" | "bottom" | "single";
+
+type Props = {
+  sport: Sport;
+  // "all"이면 두 팀(홈 위, 원정 아래), 팀 라벨이면 그 팀만 반쪽 경기장에
+  view: "all" | TeamLabel;
+  home: TeamLabel;
+  away: TeamLabel;
+  tokens: PitchToken[];
+  editable: boolean;
+  onMove?: (attendeeId: string, x: number, d: number) => void;
+  onTap?: (attendeeId: string) => void;
+};
+
+// 이 거리(px)보다 많이 움직여야 드래그로 본다. 그 이하는 탭
+const TAP_SLOP = 5;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+// 끄는 동안 y(%) 범위: 경기장 안이면서 그 팀이 저장할 수 있는 깊이(d) 안. 놓은 뒤 튀지 않게 미리 막는다
+function yRange(side: Side): [number, number] {
+  const a = toTop(-0.02, side);
+  const b = toTop(side === "single" ? 1.02 : 1.05, side);
+  return [Math.max(3, Math.min(a, b)), Math.min(97, Math.max(a, b))];
+}
+
+type DragStart = { id: string; side: Side; pointerId: number; sx: number; sy: number; rect: DOMRect; moved: boolean; x: number; y: number };
+
+// 라인업 경기장. 데이터는 props로만 받는다(보기 화면이 editable=false로 재사용한다)
+export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap }: Props) {
+  const pitchRef = useRef<HTMLDivElement>(null);
+  const start = useRef<DragStart | null>(null);
+  // 드래그 직후 브라우저가 보내는 click을 탭으로 처리하지 않기 위한 표시
+  const justDragged = useRef(false);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+
+  const single = view !== "all";
+  const sides: [TeamLabel, Side][] = single ? [[view, "single"]] : [[home, "top"], [away, "bottom"]];
+  const shown = tokens.filter((t) => sides.some(([l]) => l === t.label));
+  const field = shown.filter((t) => t.role === "field");
+  const bench = shown.filter((t) => t.role === "bench");
+  const sideOf = new Map(sides);
+  // 9인 이상 전체 보기는 선수 원을 작게
+  const perTeam = Math.max(0, ...sides.map(([l]) => field.filter((t) => t.label === l).length));
+  const small = !single && isBigFormat(perTeam);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>, t: PitchToken) => {
+    justDragged.current = false;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const rect = pitchRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    start.current = {
+      id: t.attendeeId,
+      side: sideOf.get(t.label) ?? "single",
+      pointerId: e.pointerId,
+      sx: e.clientX,
+      sy: e.clientY,
+      rect,
+      moved: false,
+      x: 0,
+      y: 0,
+    };
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const s = start.current;
+    if (!s || s.pointerId !== e.pointerId || !editable) return;
+    if (!s.moved && Math.hypot(e.clientX - s.sx, e.clientY - s.sy) <= TAP_SLOP) return;
+    s.moved = true;
+    const x = clamp(((e.clientX - s.rect.left) / s.rect.width) * 100, 4, 96);
+    const [lo, hi] = yRange(s.side);
+    const y = clamp(((e.clientY - s.rect.top) / s.rect.height) * 100, lo, hi);
+    s.x = x;
+    s.y = y;
+    setDrag({ id: s.id, x, y });
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const s = start.current;
+    if (!s || s.pointerId !== e.pointerId) return;
+    start.current = null;
+    setDrag(null);
+    if (!s.moved) return;
+    justDragged.current = true;
+    const x = Math.round(s.x * 10) / 10;
+    const d = Math.round(fromTop(s.y, s.side) * 1000) / 1000;
+    onMove?.(s.id, x, d);
+  };
+
+  const onPointerCancel = () => {
+    start.current = null;
+    setDrag(null);
+  };
+
+  const onClick = (id: string) => {
+    if (justDragged.current) {
+      justDragged.current = false;
+      return;
+    }
+    onTap?.(id);
+  };
+
+  const marks = single ? (
+    <>
+      <div className="ln cc" />
+      <div className="ln bxB" />
+      {sport === "soccer" && <div className="ln gaB" />}
+    </>
+  ) : (
+    <>
+      <div className="ln mid" />
+      <div className="ln cc" />
+      <div className="ln bxT" />
+      <div className="ln bxB" />
+      {sport === "soccer" && (
+        <>
+          <div className="ln gaT" />
+          <div className="ln gaB" />
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <div ref={pitchRef} data-testid="pitch" className={`pitch ${sport} ${single ? "half" : ""}`}>
+        {marks}
+        {field.map((t) => {
+          const side = sideOf.get(t.label) ?? "single";
+          const dragging = drag?.id === t.attendeeId;
+          const left = dragging ? drag.x : t.x;
+          const top = dragging ? drag.y : toTop(t.d, side);
+          const bg = TEAM_COLORS[t.label];
+          return (
+            <button
+              key={t.attendeeId}
+              type="button"
+              data-attendee={t.attendeeId}
+              aria-label={`${t.name}, ${t.label}팀${t.pos ? `, ${t.pos}` : ""}`}
+              onPointerDown={(e) => onPointerDown(e, t)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerCancel}
+              onClick={() => onClick(t.attendeeId)}
+              className={`absolute flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 select-none flex-col items-center gap-[3px] px-1 py-0.5 [-webkit-touch-callout:none] [touch-action:none] ${
+                dragging ? "z-10 cursor-grabbing" : `z-[3] ${editable ? "cursor-grab" : ""}`
+              }`}
+              style={{ left: `${left}%`, top: `${top}%` }}
+            >
+              <span
+                className={`relative flex items-center justify-center rounded-full border-2 border-white/35 font-black shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-transform ${
+                  small ? "h-[26px] w-[26px] text-[8px]" : "h-[34px] w-[34px] text-[10px]"
+                } ${dragging ? "scale-[1.15]" : ""}`}
+                style={{ backgroundColor: bg, color: textOn(bg) }}
+              >
+                {t.pos ?? ""}
+                <span
+                  className={`absolute flex items-center justify-center rounded-full border border-white/50 bg-bg font-black text-white ${
+                    small ? "-right-[5px] -top-[5px] h-[13px] w-[13px] text-[8px]" : "-right-[5px] -top-[5px] h-4 w-4 text-[9px]"
+                  }`}
+                >
+                  {t.label}
+                </span>
+              </span>
+              <span
+                className={`max-w-[76px] truncate font-bold text-text [text-shadow:0_1px_3px_#000] ${
+                  small ? "text-[9px]" : "text-[11px]"
+                }`}
+              >
+                {t.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {bench.length > 0 && (
+        <div role="group" aria-label="벤치" className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-sub">
+          <span className="mr-0.5 font-bold">벤치</span>
+          {bench.map((t) => (
+            <button
+              key={t.attendeeId}
+              type="button"
+              data-attendee={t.attendeeId}
+              aria-label={`${t.name}, ${t.label}팀, 벤치`}
+              onClick={() => onTap?.(t.attendeeId)}
+              className="flex min-h-11 items-center"
+            >
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card2 py-[5px] pl-1.5 pr-2.5 text-[12px] font-bold text-text">
+                <TeamBadge label={t.label} />
+                {t.name}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
