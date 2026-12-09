@@ -59,7 +59,7 @@ test("경기를 만든 뒤 홈으로 돌아가 다시 [＋ 라인업 짜기]를 
   await expect(page.getByRole("button", { name: "2팀" })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("새 경기 참석자 화면의 [뒤로]는 방금 만든 경기 설정으로 가고, 설정의 뒤로·저장은 참석자 화면으로 돌아온다", async ({ page }) => {
+test("새 경기 참석자 화면의 [뒤로]는 방금 만든 경기 설정으로 가고, 설정 저장은 참석자로, 설정 [뒤로]는 모임 홈으로 간다", async ({ page }) => {
   const teamId = await createTeamAs("owner", "뒤로 설정 FC");
   await loginAs(page, "owner");
   await page.goto(`/t/${teamId}`);
@@ -86,17 +86,17 @@ test("새 경기 참석자 화면의 [뒤로]는 방금 만든 경기 설정으�
   await expect(field("장소")).toHaveValue("뒤로 구장");
   await expect(page.getByRole("button", { name: /^3팀/ })).toHaveAttribute("aria-pressed", "true");
 
-  // 설정의 [뒤로] → 참석자 화면(from=new 유지)
-  await page.getByRole("link", { name: "뒤로" }).click();
-  await page.waitForURL(`**/t/${teamId}/g/${gameId}/attend?from=new`);
-  await expect(page.getByRole("heading", { name: "참석자" })).toBeVisible();
-
-  // 다시 설정으로 가서 저장 → 참석자 화면(from=new 유지)
-  await page.getByRole("link", { name: "뒤로" }).click();
-  await page.waitForURL(`**/t/${teamId}/g/${gameId}/settings?from=new`);
+  // 저장 → 참석자 화면(from=new 유지)
   await field("장소").fill("바뀐 구장");
   await page.getByRole("button", { name: "저장" }).click();
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/attend?from=new`);
   await expect(page.getByText("설정을 저장했어요")).toBeVisible();
   expect((await readGame(gameId)).venue).toBe("바뀐 구장");
+
+  // 다시 설정으로 가서 [뒤로] → 모임 홈(참석자 ↔ 설정을 오가는 고리가 없다)
+  await page.getByRole("link", { name: "뒤로" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/settings?from=new`);
+  await page.getByRole("link", { name: "뒤로" }).filter({ visible: true }).click();
+  await page.waitForURL(new RegExp(`/t/${teamId}$`));
+  await expect(page.getByText("바뀐 구장")).toBeVisible();
 });

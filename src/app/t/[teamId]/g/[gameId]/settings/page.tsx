@@ -57,15 +57,17 @@ async function GameSettings({ params, searchParams }: { params: Params; searchPa
 
   const drawn = (drawnCount ?? 0) > 0;
   // 저장하거나 뒤로 가면 들어온 곳으로: 추첨 뒤면 라인업, 아니면 참석자.
-  // 새 경기 참석자 화면(from=new)에서 왔으면 그 표시를 유지해 참석자 화면의 [뒤로]가 다시 이 설정으로 오게 한다
+  // 새 경기 참석자 화면(from=new)에서 왔으면 저장 뒤에는 그 표시를 유지해 참석자 화면으로 돌아가고,
+  // [뒤로]는 모임 홈으로 보낸다(참석자 [뒤로] → 설정 [뒤로] → 참석자 … 고리를 끊는다)
   const returnHref = drawn
     ? `/t/${teamId}/g/${gameId}/lineup`
     : `/t/${teamId}/g/${gameId}/attend${fromNew ? "?from=new" : ""}`;
+  const backHref = fromNew && !drawn ? `/t/${teamId}` : returnHref;
   const { date, time } = seoulDateTime(game.starts_at);
 
   return (
     <>
-      <Header title="경기 설정" backHref={returnHref} />
+      <Header title="경기 설정" backHref={backHref} />
       <GameSetupForm
         teamId={teamId}
         defaultSport={game.sport as Sport}
