@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(45);
+select plan(84);
 
 insert into auth.users (id, email) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'g-owner@test.local'),
@@ -236,6 +236,197 @@ select is(
   1, 'bump_game → draft_rev + 1'
 );
 
+-- ───────── 참석자 RPC: add_attendees · remove_attendee · rename_temp_attendee ─────────
+-- 준비(postgres): 2팀 경기 하나, 팀원 김철수, 보관된 팀원 보관선수
+do $$ declare v uuid; begin
+  insert into public.games (team_id, starts_at, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, created_by)
+    values (current_setting('t.team')::uuid, now(), 'futsal', 'quarter', 5, 2, 15, 120, 15, 'eeeeeeee-0000-0000-0000-000000000001')
+    returning id into v;
+  perform set_config('t.game3', v::text, true);
+  insert into public.sides (game_id, label) values (v, 'A'), (v, 'B');
+  insert into public.players (team_id, display_name) values (current_setting('t.team')::uuid, '김철수') returning id into v;
+  perform set_config('t.p3', v::text, true);
+  insert into public.players (team_id, display_name, archived_at) values (current_setting('t.team')::uuid, '보관선수', now()) returning id into v;
+  perform set_config('t.p4', v::text, true);
+end $$;
+
+set local role authenticated;
+set local request.jwt.claims = '{"role":"authenticated"}';
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, array[current_setting('t.p1')::uuid], '{}') $$,
+  'P0001', 'not_authenticated', '로그인 없이 add_attendees → not_authenticated'
+);
+
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select is(
+  (select count(*)::int from public.add_attendees(
+     current_setting('t.game3')::uuid,
+     array[current_setting('t.p1')::uuid, current_setting('t.p3')::uuid, current_setting('t.p1')::uuid],
+     array[' 용병1 '])),
+  3, 'member: add_attendees → 팀원 2명 + 임시 1명 추가(같은 id 두 번은 한 번만)'
+);
+select results_eq(
+  $$ select player_id, temp_name, name_snapshot from public.attendees
+      where game_id = current_setting('t.game3')::uuid order by name_snapshot $$,
+  $$ values (current_setting('t.p3')::uuid, null::text, '김철수'::text),
+            (null::uuid, '용병1'::text, '용병1'::text),
+            (current_setting('t.p1')::uuid, null::text, '홍길동'::text) $$,
+  'attendees: 팀원은 현재 표시 이름으로, 임시 이름은 앞뒤 공백을 떼고 저장'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.game3')::uuid),
+  1, 'add_attendees → bump_game(draft_rev + 1)'
+);
+select is(
+  (select count(*)::int from public.add_attendees(current_setting('t.game3')::uuid, array[current_setting('t.p1')::uuid], '{}')),
+  0, '이미 참석 중인 팀원 추가는 무시한다'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.game3')::uuid),
+  1, '아무도 추가되지 않으면 draft_rev는 그대로'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, array[current_setting('t.p2')::uuid], '{}') $$,
+  'P0001', 'invalid_player', '다른 모임 선수 id → invalid_player'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, array[current_setting('t.p4')::uuid], '{}') $$,
+  'P0001', 'invalid_player', '보관된 선수 id → invalid_player'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, array[gen_random_uuid()], '{}') $$,
+  'P0001', 'invalid_player', '없는 선수 id → invalid_player'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['김철수']) $$,
+  'P0001', 'duplicate_name', '임시 이름이 팀원 이름과 같음 → duplicate_name'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['보관선수']) $$,
+  'P0001', 'duplicate_name', '임시 이름이 보관된 팀원 이름과 같음 → duplicate_name'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['용병1']) $$,
+  'P0001', 'duplicate_name', '임시 이름이 참석자 이름과 같음 → duplicate_name'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['용병2', '용병2']) $$,
+  'P0001', 'duplicate_name', '같은 요청 안의 임시 이름 중복 → duplicate_name'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['  ']) $$,
+  'P0001', 'invalid_name', '빈 임시 이름 → invalid_name'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array[repeat('가', 31)]) $$,
+  'P0001', 'invalid_name', '31자 임시 이름 → invalid_name'
+);
+select is(
+  (select count(*)::int from public.attendees where game_id = current_setting('t.game3')::uuid),
+  3, '실패한 add_attendees는 아무것도 남기지 않는다'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(gen_random_uuid(), '{}', array['용병9']) $$,
+  'P0001', 'not_found', '없는 경기 → not_found'
+);
+
+-- rename_temp_attendee
+do $$ begin
+  perform set_config('t.att_temp', (select id::text from public.attendees where game_id = current_setting('t.game3')::uuid and temp_name = '용병1'), true);
+  perform set_config('t.att_p1', (select id::text from public.attendees where game_id = current_setting('t.game3')::uuid and player_id = current_setting('t.p1')::uuid), true);
+  perform set_config('t.att_p3', (select id::text from public.attendees where game_id = current_setting('t.game3')::uuid and player_id = current_setting('t.p3')::uuid), true);
+end $$;
+select lives_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_temp')::uuid, ' 용병A ') $$,
+  'member: 임시 선수 이름 수정'
+);
+select results_eq(
+  $$ select temp_name, name_snapshot from public.attendees where id = current_setting('t.att_temp')::uuid $$,
+  $$ values ('용병A'::text, '용병A'::text) $$,
+  'rename_temp_attendee → temp_name과 name_snapshot이 함께 바뀐다'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.game3')::uuid),
+  2, 'rename_temp_attendee → bump_game'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_temp')::uuid, '김철수') $$,
+  'P0001', 'duplicate_name', '이름 수정: 팀원 이름과 같음 → duplicate_name'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_temp')::uuid, '') $$,
+  'P0001', 'invalid_name', '이름 수정: 빈 이름 → invalid_name'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_p1')::uuid, '길동이') $$,
+  'P0001', 'not_temp', '저장된 팀원 참석자 이름 수정 → not_temp'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(gen_random_uuid(), '아무개') $$,
+  'P0001', 'not_found', '없는 참석자 이름 수정 → not_found'
+);
+
+-- remove_attendee
+select lives_ok(
+  $$ select public.remove_attendee(current_setting('t.att_p3')::uuid) $$,
+  'member: 참석자 빼기'
+);
+select is(
+  (select count(*)::int from public.attendees where game_id = current_setting('t.game3')::uuid),
+  2, 'remove_attendee → 1행 줄어든다'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.game3')::uuid),
+  3, 'remove_attendee → bump_game'
+);
+select throws_ok(
+  $$ select public.remove_attendee(gen_random_uuid()) $$,
+  'P0001', 'not_found', '없는 참석자 빼기 → not_found'
+);
+
+-- outsider: 남의 경기·참석자
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000003","role":"authenticated"}';
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['침입자']) $$,
+  'P0001', 'not_member', 'outsider: add_attendees → not_member'
+);
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, array[current_setting('t.p2')::uuid], '{}') $$,
+  'P0001', 'not_member', 'outsider: 자기 선수를 남의 경기에 추가 → not_member'
+);
+select throws_ok(
+  $$ select public.remove_attendee(current_setting('t.att_p1')::uuid) $$,
+  'P0001', 'not_member', 'outsider: remove_attendee → not_member'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_temp')::uuid, '침입자') $$,
+  'P0001', 'not_member', 'outsider: rename_temp_attendee → not_member'
+);
+
+-- 추첨 뒤: 한 명이라도 side_id가 있으면 참석자를 바꿀 수 없다
+reset role;
+update public.attendees set side_id = (select id from public.sides where game_id = current_setting('t.game3')::uuid and label = 'A')
+ where id = current_setting('t.att_p1')::uuid;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, array[current_setting('t.p3')::uuid], '{}') $$,
+  'P0001', 'already_drawn', '추첨 뒤 add_attendees → already_drawn'
+);
+select throws_ok(
+  $$ select public.remove_attendee(current_setting('t.att_temp')::uuid) $$,
+  'P0001', 'already_drawn', '추첨 뒤 remove_attendee → already_drawn'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_temp')::uuid, '용병B') $$,
+  'P0001', 'already_drawn', '추첨 뒤 rename_temp_attendee → already_drawn'
+);
+select is(
+  (select count(*)::int from public.attendees where game_id = current_setting('t.game3')::uuid),
+  2, '추첨 뒤 실패한 호출은 참석자를 바꾸지 않는다'
+);
+reset role;
+
 -- ───────── anon ─────────
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
@@ -247,6 +438,19 @@ select throws_ok($$ select count(*) from public.placements $$, '42501', null, 'a
 select throws_ok(
   $$ select public.create_game(current_setting('t.team')::uuid, now(), null, 'futsal', 'quarter', 5, 2, 15, 120, 15, '[["A","B"]]'::jsonb) $$,
   '42501', null, 'anon: create_game 실행 불가'
+);
+
+select throws_ok(
+  $$ select * from public.add_attendees(current_setting('t.game3')::uuid, '{}', array['익명']) $$,
+  '42501', null, 'anon: add_attendees 실행 불가'
+);
+select throws_ok(
+  $$ select public.remove_attendee(current_setting('t.att_temp')::uuid) $$,
+  '42501', null, 'anon: remove_attendee 실행 불가'
+);
+select throws_ok(
+  $$ select public.rename_temp_attendee(current_setting('t.att_temp')::uuid, '익명') $$,
+  '42501', null, 'anon: rename_temp_attendee 실행 불가'
 );
 
 select * from finish();

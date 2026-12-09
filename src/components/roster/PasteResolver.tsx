@@ -22,6 +22,8 @@ type Props = {
   // 서버에서 이름이 겹치면 { duplicate }를 돌려줘 해당 카드를 충돌 상태로 만든다
   onSubmit: (items: PasteItem[]) => Promise<void | { duplicate: string[] }>;
   placeholder?: string;
+  // fixed: 화면 아래 고정 CTA(팀원 등록). inline: 목록 바로 아래(참석자 화면처럼 하단 CTA가 따로 있을 때)
+  submitPlacement?: "fixed" | "inline";
 };
 
 // 서버·DB와 같은 이름 길이 제한
@@ -30,7 +32,15 @@ const NAME_MAX = 30;
 // macOS가 만드는 NFD 한글을 NFC로 통일한다
 const nfc = (s: string) => s.normalize("NFC");
 
-export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, onSubmit, placeholder = "예) 김민수, 이준호" }: Props) {
+export function PasteResolver({
+  roster,
+  takenNames,
+  matchRoster,
+  submitLabel,
+  onSubmit,
+  placeholder = "예) 김민수, 이준호",
+  submitPlacement = "fixed",
+}: Props) {
   const [raw, setRaw] = useState("");
   const [items, setItems] = useState<PasteItem[] | null>(null);
   const [serverTaken, setServerTaken] = useState<Set<string>>(new Set());
@@ -106,7 +116,7 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
       {list.length > 0 && (
         <>
           <div className="mb-2 mt-[18px] text-xs font-bold text-sub">적용 전에 확인하세요</div>
-          <ul className="pb-28">
+          <ul className={submitPlacement === "fixed" ? "pb-28" : ""}>
             {list.map((item) => {
               // 후보가 있고 아직 고르지 않음: 확인 필요
               if (item.choice === null) {
@@ -229,13 +239,24 @@ export function PasteResolver({ roster, takenNames, matchRoster, submitLabel, on
             })}
           </ul>
 
-          <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5">
+          <div
+            className={
+              submitPlacement === "fixed"
+                ? "fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5"
+                : "mt-3"
+            }
+          >
             {error && (
               <p role="alert" className="mb-2 text-center text-[13px] font-bold text-danger">
                 {error}
               </p>
             )}
-            <Button variant={unresolved ? "secondary" : "primary"} disabled={unresolved || submitting} onClick={submit}>
+            <Button
+              variant={unresolved ? "secondary" : "primary"}
+              disabled={unresolved || submitting}
+              onClick={submit}
+              className={submitPlacement === "inline" ? "h-12! text-[15px]!" : ""}
+            >
               {unresolved ? "모든 이름을 확인해주세요" : submitLabel(list.length)}
             </Button>
           </div>

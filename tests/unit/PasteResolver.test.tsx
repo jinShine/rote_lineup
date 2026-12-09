@@ -85,3 +85,26 @@ describe("PasteResolver", () => {
     expect(screen.getByRole("button", { name: "모든 이름을 확인해주세요" })).toBeDisabled();
   });
 });
+
+describe("PasteResolver 모두 기존 팀원", () => {
+  it("모든 항목이 '맞아요'로 연결돼도 제출할 수 있고 member 항목을 넘긴다", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(async () => {});
+    const roster = [{ id: "p1", displayName: "김민수" }];
+    render(
+      <PasteResolver
+        roster={roster}
+        takenNames={new Set(["김민수"])}
+        matchRoster
+        submitPlacement="inline"
+        submitLabel={(n) => `${n}명 참석자로 추가`}
+        onSubmit={onSubmit}
+      />,
+    );
+    await user.type(screen.getByLabelText("붙여넣기"), "김민수");
+    await user.click(screen.getByRole("button", { name: "미리보기" }));
+    await user.click(screen.getByRole("button", { name: "맞아요" }));
+    await user.click(screen.getByRole("button", { name: "1명 참석자로 추가" }));
+    expect(onSubmit).toHaveBeenCalledWith([expect.objectContaining({ choice: { kind: "member", playerId: "p1" } })]);
+  });
+});

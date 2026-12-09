@@ -1,0 +1,115 @@
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { Header } from "@/components/ui/Header";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { AttendancePicker, type AttendPlayer, type AttendeeRow } from "@/components/game/AttendancePicker";
+import { getMembership } from "@/lib/auth";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { formatGameDateShort } from "@/lib/game/datetime";
+import { UUID_RE } from "@/lib/validate";
+
+type Params = Promise<{ teamId: string; gameId: string }>;
+
+export default function AttendPage({ params }: { params: Params }) {
+  return (
+    <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
+      <Suspense fallback={<PageSkeleton />}>
+        <Attend params={params} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Attend({ params }: { params: Params }) {
+  await connection();
+  const { teamId, gameId } = await params;
+  const me = await getMembership(teamId);
+  if (!me) redirect("/");
+  if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
+
+  const supabase = await createServerSupabase();
+  const { data: game } = await supabase
+    .from("games")
+    .select("id, starts_at, format, team_count")
+    .eq("id", gameId)
+    .eq("team_id", teamId)
+    .maybeSingle();
+  if (!game) redirect(`/t/${teamId}`);
+
+  const [{ data: playerRows }, { data: attendeeRows }, { data: prev }] = await Promise.all([
+    // 보관된 선수도 읽는다: 이름 중복 검사와 이미 참석 중인 보관 선수 표시에 쓴다
+    supabase
+      .from("players")
+      .select("id, display_name, main_pos, photo_path, archived_at")
+      .eq("team_id", teamId)
+      .order("display_name"),
+    supabase
+      .from("attendees")
+      .select("id, player_id, temp_name, name_snapshot, side_id")
+      .eq("game_id", gameId)
+      .is("excluded_at", null)
+      .order("created_at"),
+    // 직전 경기: 이 경기보다 먼저 시작한 같은 모임의 가장 최근 경기
+    supabase
+      .from("games")
+      .select("id")
+      .eq("team_id", teamId)
+      .neq("id", gameId)
+      .lt("starts_at", game.starts_at)
+      .order("starts_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  // "지난 경기 참석"은 이름이 아니라 player_id로 판단한다(스펙 §9.12)
+  const lastIds = new Set<string>();
+  if (prev) {
+    const { data } = await supabase.from("attendees").select("player_id").eq("game_id", prev.id).not("player_id", "is", null);
+    for (const a of data ?? []) if (a.player_id) lastIds.add(a.player_id);
+  }
+
+  const attendees: AttendeeRow[] = (attendeeRows ?? []).map((a) => ({
+    id: a.id,
+    playerId: a.player_id,
+    tempName: a.temp_name,
+    name: a.name_snapshot,
+  }));
+  const attending = new Set(attendees.map((a) => a.playerId).filter(Boolean));
+  const drawn = (attendeeRows ?? []).some((a) => a.side_id !== null);
+
+  // 화면에 보일 선수만 사진 서명 URL을 만든다(private 버킷)
+  const visible = (playerRows ?? []).filter((p) => p.archived_at === null || attending.has(p.id));
+  const paths = visible.map((p) => p.photo_path).filter((p): p is string => !!p);
+  const signed = new Map<string, string>();
+  if (paths.length > 0) {
+    const { data } = await supabase.storage.from("player-photos").createSignedUrls(paths, 3600);
+    for (const s of data ?? []) if (s.path && s.signedUrl) signed.set(s.path, s.signedUrl);
+  }
+
+  const players: AttendPlayer[] = visible.map((p) => ({
+    id: p.id,
+    displayName: p.display_name.normalize("NFC"),
+    mainPos: p.main_pos,
+    photoUrl: p.photo_path ? (signed.get(p.photo_path) ?? null) : null,
+    archived: p.archived_at !== null,
+    lastAttended: lastIds.has(p.id),
+  }));
+  const playerNames = (playerRows ?? []).map((p) => p.display_name.normalize("NFC"));
+
+  return (
+    <>
+      <Header title="참석자" backHref={`/t/${teamId}`} right={formatGameDateShort(game.starts_at)} />
+      <AttendancePicker
+        teamId={teamId}
+        gameId={gameId}
+        format={game.format}
+        teamCount={game.team_count}
+        players={players}
+        attendees={attendees}
+        drawn={drawn}
+        playerNames={playerNames}
+      />
+    </>
+  );
+}

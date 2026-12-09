@@ -28,3 +28,15 @@ export function formatGameDate(iso: string): string {
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("month")} ${get("day")}일 (${get("weekday")}) ${get("hour")}:${get("minute")}`;
 }
+
+// "12/13 (토)" — 헤더 오른쪽처럼 좁은 곳에 쓰는 짧은 날짜
+export function formatGameDateShort(iso: string): string {
+  const parts = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: TZ,
+    month: "numeric",
+    day: "numeric",
+    weekday: "short",
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("month")}/${get("day")} (${get("weekday")})`;
+}

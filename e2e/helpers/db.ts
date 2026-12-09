@@ -122,3 +122,36 @@ export async function readGame(gameId: string) {
     pairs: (matches ?? []).map((m) => [label.get(m.home_side_id), label.get(m.away_side_id)]),
   };
 }
+
+// 테스트 전용: 팀원 이름으로 경기 참석자를 넣는다(add_attendees를 거치지 않는다)
+export async function seedAttendees(gameId: string, teamId: string, names: string[]) {
+  const db = admin();
+  const { data: players, error } = await db
+    .from("players")
+    .select("id, display_name")
+    .eq("team_id", teamId)
+    .in("display_name", names);
+  if (error) throw error;
+  const { error: ie } = await db
+    .from("attendees")
+    .insert((players ?? []).map((p) => ({ game_id: gameId, team_id: teamId, player_id: p.id, name_snapshot: p.display_name })));
+  if (ie) throw ie;
+}
+
+// 테스트 전용: 추첨이 끝난 것처럼 참석자 한 명을 A팀에 넣는다
+export async function markDrawn(gameId: string) {
+  const db = admin();
+  const { data: side, error } = await db.from("sides").select("id").eq("game_id", gameId).eq("label", "A").single();
+  if (error) throw error;
+  const { data: one, error: ae } = await db.from("attendees").select("id").eq("game_id", gameId).limit(1).single();
+  if (ae) throw ae;
+  const { error: ue } = await db.from("attendees").update({ side_id: side.id }).eq("id", one.id);
+  if (ue) throw ue;
+}
+
+// 테스트 전용: 경기 참석자 이름(이름순)
+export async function listAttendeeNames(gameId: string): Promise<string[]> {
+  const { data, error } = await admin().from("attendees").select("name_snapshot").eq("game_id", gameId);
+  if (error) throw error;
+  return (data ?? []).map((a) => a.name_snapshot).sort();
+}

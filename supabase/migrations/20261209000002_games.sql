@@ -285,3 +285,251 @@ to authenticated;
 
 -- Supabase 기본 권한이 authenticated에도 실행 권한을 주므로 따로 회수한다
 revoke execute on function public.bump_game(uuid) from authenticated;
+
+-- ═════════════════════════ Task 7: 참석자 ═════════════════════════
+-- 규칙
+--   * 받은 id는 모두 대상 경기·모임 소속인지 검사한다(다른 경기·모임 id 거부).
+--   * 추첨 뒤(그 경기 참석자 중 side_id가 있는 사람이 있으면)에는 참석자를 바꾸지 못한다: already_drawn.
+--   * 임시 이름은 NFC + 앞뒤 공백 제거 후 1~30자. 팀원 이름(보관 포함)·그 경기 참석자 이름과 겹치면 duplicate_name.
+--   * 보관된 팀원은 참석자로 추가할 수 없다: invalid_player(조용히 무시하지 않고 거부한다).
+
+-- 내부 헬퍼: 경기를 잠그고(동시 수정 직렬화) 로그인·멤버 여부를 검사한 뒤 team_id를 돌려준다
+create function public.lock_game_for_member(p_game uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_team uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select g.team_id into v_team from public.games g where g.id = p_game;
+  if v_team is null then
+    raise exception 'not_found';
+  end if;
+  if not public.is_team_member(v_team) then
+    raise exception 'not_member';
+  end if;
+  perform 1 from public.games g where g.id = p_game for update;
+  return v_team;
+end;
+$$;
+
+-- 내부 헬퍼: 추첨이 끝난 경기면 already_drawn
+create function public.assert_not_drawn(p_game uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if exists (select 1 from public.attendees a where a.game_id = p_game and a.side_id is not null) then
+    raise exception 'already_drawn';
+  end if;
+end;
+$$;
+
+-- 내부 헬퍼: 표시 이름 정규화(NFC + 앞뒤 공백 제거). JS의 normalize('NFC').trim()과 맞춘다
+create function public.clean_name(p_name text)
+returns text
+language sql
+immutable
+set search_path = public
+as $$
+  select regexp_replace(normalize(p_name, nfc), '^\s+|\s+$', '', 'g');
+$$;
+
+-- 내부 헬퍼: 이 경기에서 이름이 이미 쓰였는지(팀원 이름·참석자 이름). p_except 참석자는 제외
+create function public.attendee_name_taken(p_game uuid, p_team uuid, p_name text, p_except uuid default null)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from public.players p where p.team_id = p_team and normalize(p.display_name, nfc) = p_name)
+      or exists (
+        select 1 from public.attendees a
+         where a.game_id = p_game and normalize(a.name_snapshot, nfc) = p_name
+           and a.id is distinct from p_except
+      );
+$$;
+
+-- ───────────────────────── RPC: add_attendees ─────────────────────────
+-- p_players: 저장된 팀원 id(이미 참석 중이면 무시). p_temps: 임시 선수 이름.
+-- 새로 추가된 참석자 행만 돌려준다.
+create function public.add_attendees(p_game uuid, p_players uuid[], p_temps text[])
+returns setof public.attendees
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_team    uuid;
+  v_players uuid[] := coalesce(p_players, '{}');
+  v_temps   text[];
+  v_name    text;
+  v_n       int;
+  v_total   int := 0;
+begin
+  v_team := public.lock_game_for_member(p_game);
+  perform public.assert_not_drawn(p_game);
+
+  -- 선수 id: null, 없는 id, 다른 모임 선수, 보관된 선수는 모두 거부
+  if exists (
+    select 1 from unnest(v_players) as u(pid)
+     where u.pid is null
+        or not exists (
+          select 1 from public.players p
+           where p.id = u.pid and p.team_id = v_team and p.archived_at is null
+        )
+  ) then
+    raise exception 'invalid_player';
+  end if;
+
+  select coalesce(array_agg(public.clean_name(t) order by o), '{}')
+    into v_temps
+    from unnest(coalesce(p_temps, '{}')) with ordinality as x(t, o);
+
+  if exists (select 1 from unnest(v_temps) as n where n is null or char_length(n) < 1 or char_length(n) > 30) then
+    raise exception 'invalid_name';
+  end if;
+  if (select count(*) <> count(distinct n) from unnest(v_temps) as n) then
+    raise exception 'duplicate_name';
+  end if;
+  foreach v_name in array v_temps loop
+    if public.attendee_name_taken(p_game, v_team, v_name) then
+      raise exception 'duplicate_name';
+    end if;
+  end loop;
+
+  begin
+    return query
+      with ins as (
+        insert into public.attendees (game_id, team_id, player_id, name_snapshot)
+        select p_game, v_team, p.id, p.display_name
+          from public.players p
+         where p.id = any (v_players) and p.team_id = v_team
+           and not exists (select 1 from public.attendees a where a.game_id = p_game and a.player_id = p.id)
+        returning *
+      )
+      select * from ins;
+    get diagnostics v_n = row_count;
+    v_total := v_total + v_n;
+
+    return query
+      with ins as (
+        insert into public.attendees (game_id, team_id, temp_name, name_snapshot)
+        select p_game, v_team, n, n from unnest(v_temps) as n
+        returning *
+      )
+      select * from ins;
+    get diagnostics v_n = row_count;
+    v_total := v_total + v_n;
+  exception when unique_violation then
+    -- 팀원 이름이 임시 선수 이름으로 바뀐 경우 등 사전 검사를 빠져나간 이름 충돌
+    raise exception 'duplicate_name';
+  end;
+
+  if v_total > 0 then
+    perform public.bump_game(p_game);
+  end if;
+end;
+$$;
+
+-- ───────────────────────── RPC: remove_attendee ─────────────────────────
+-- 경기는 참석자 행에서 찾는다(클라이언트가 보낸 경기 id를 믿지 않는다)
+create function public.remove_attendee(p_attendee uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select a.game_id into v_game from public.attendees a where a.id = p_attendee;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+  perform public.assert_not_drawn(v_game);
+
+  delete from public.attendees a where a.id = p_attendee;
+  perform public.bump_game(v_game);
+end;
+$$;
+
+-- ───────────────────────── RPC: rename_temp_attendee ─────────────────────────
+-- 임시 선수만 이름을 바꾼다(저장된 팀원은 멤버 관리에서 바꾼다): 아니면 not_temp
+create function public.rename_temp_attendee(p_attendee uuid, p_name text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game uuid;
+  v_team uuid;
+  v_temp text;
+  v_name text := public.clean_name(p_name);
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select a.game_id, a.temp_name into v_game, v_temp from public.attendees a where a.id = p_attendee;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  v_team := public.lock_game_for_member(v_game);
+  perform public.assert_not_drawn(v_game);
+  if v_temp is null then
+    raise exception 'not_temp';
+  end if;
+  if v_name is null or char_length(v_name) < 1 or char_length(v_name) > 30 then
+    raise exception 'invalid_name';
+  end if;
+  if public.attendee_name_taken(v_game, v_team, v_name, p_attendee) then
+    raise exception 'duplicate_name';
+  end if;
+
+  begin
+    update public.attendees a
+       set temp_name = v_name, name_snapshot = v_name
+     where a.id = p_attendee;
+  exception when unique_violation then
+    raise exception 'duplicate_name';
+  end;
+  perform public.bump_game(v_game);
+end;
+$$;
+
+-- 실행 권한: 헬퍼는 아무에게도, RPC는 authenticated에만
+revoke execute on function
+  public.lock_game_for_member(uuid),
+  public.assert_not_drawn(uuid),
+  public.clean_name(text),
+  public.attendee_name_taken(uuid, uuid, text, uuid),
+  public.add_attendees(uuid, uuid[], text[]),
+  public.remove_attendee(uuid),
+  public.rename_temp_attendee(uuid, text)
+from public, anon;
+
+revoke execute on function
+  public.lock_game_for_member(uuid),
+  public.assert_not_drawn(uuid),
+  public.clean_name(text),
+  public.attendee_name_taken(uuid, uuid, text, uuid)
+from authenticated;
+
+grant execute on function
+  public.add_attendees(uuid, uuid[], text[]),
+  public.remove_attendee(uuid),
+  public.rename_temp_attendee(uuid, text)
+to authenticated;
