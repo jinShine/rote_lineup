@@ -39,7 +39,7 @@ type Props = {
 };
 
 const ERRORS: Record<string, string> = {
-  not_member: "모임 멤버만 경기를 만들 수 있어요.",
+  not_member: "모임 멤버만 라인업을 짤 수 있어요.",
   not_authenticated: "로그인이 필요해요. 다시 로그인해주세요.",
   invalid_input: "입력한 내용을 확인해주세요.",
   invalid_settings: "입력한 내용을 확인해주세요.",

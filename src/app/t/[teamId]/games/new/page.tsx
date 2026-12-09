@@ -30,7 +30,7 @@ async function NewGame({ params }: { params: Promise<{ teamId: string }> }) {
 
   return (
     <>
-      <Header title="경기 만들기" backHref={`/t/${teamId}`} />
+      <Header title="라인업 짜기" backHref={`/t/${teamId}`} />
       <GameSetupForm
         teamId={teamId}
         defaultSport={team.default_sport === "soccer" ? "soccer" : "futsal"}

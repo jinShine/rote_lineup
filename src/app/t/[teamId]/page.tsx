@@ -101,7 +101,7 @@ function NewGameLink({ teamId }: { teamId: string }) {
       href={`/t/${teamId}/games/new`}
       className="mt-3.5 flex h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-lime text-base font-extrabold text-bg transition-transform active:scale-[0.98]"
     >
-      ＋ 경기 만들기
+      ＋ 라인업 짜기
     </Link>
   );
 }
