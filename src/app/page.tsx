@@ -24,12 +24,12 @@ export default function Landing() {
         <br />
         단톡방 링크 하나로.
       </h1>
-      <p className="text-sm leading-[1.6] text-sub">
+      <p className="break-keep text-sm leading-[1.6] text-sub">
         참석자 고르기부터 팀 추첨, 쿼터별 배치, 현장 순서 변경, 득점 기록까지.
         <br />
         보는 사람은 로그인 없이 내 팀과 출전 쿼터를 확인해요.
       </p>
-      <div className="flex flex-1 items-center justify-center py-6">
+      <div className="flex justify-center pt-10">
         <svg width="220" height="170" viewBox="0 0 220 170" role="img" aria-label="경기장 배치 그림">
           <rect x="10" y="5" width="200" height="160" rx="14" fill="#11261a" stroke="rgba(255,255,255,.15)" />
           <line x1="10" y1="85" x2="210" y2="85" stroke="rgba(255,255,255,.15)" />
@@ -39,6 +39,8 @@ export default function Landing() {
           <circle cx="110" cy="108" r="14" fill="none" stroke="#fff" strokeWidth="2.5" />
         </svg>
       </div>
+      {/* 그림은 설명 바로 아래, 버튼은 다른 화면처럼 맨 아래 */}
+      <div className="min-h-6 flex-1" />
       <KakaoButton next="/auth/after-login" />
       <p className="mt-3.5 text-center text-xs text-sub">
         초대 링크를 받으셨나요? 받은 링크를 그대로 열면 바로 들어갈 수 있어요.

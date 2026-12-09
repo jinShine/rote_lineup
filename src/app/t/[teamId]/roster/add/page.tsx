@@ -65,7 +65,13 @@ async function RosterAdd({ params, searchParams }: { params: Params; searchParam
       />
       <div className="flex-1 px-[18px] pt-1.5">
         <h2 className="mb-1 mt-2 text-2xl font-bold leading-tight tracking-[-0.6px]">팀원을 한 번에 등록해요</h2>
-        <p className="text-[13px] text-sub">단톡방 명단을 붙여넣으세요. 계정이 없어도 팀원으로 등록돼요.</p>
+        <p className="break-keep text-[13px] text-sub">이름을 쉼표(,)로 나눠 적어주세요. 계정이 없어도 팀원으로 등록돼요.</p>
+        {/* 입력하면 사라지는 placeholder 대신 늘 보이는 예시 */}
+        <div className="mt-3.5 rounded-[14px] border border-dashed border-line px-3.5 py-3">
+          <div className="text-[11px] font-bold text-sub">이렇게 적어요</div>
+          <div className="mt-1 text-[15px] font-bold">김민수, 이준호, 박서진</div>
+          <div className="mt-1 text-xs text-sub">한 줄에 한 명씩 적어도 돼요.</div>
+        </div>
         <RosterAddForm teamId={teamId} roster={roster} takenNames={takenNames} />
       </div>
     </>

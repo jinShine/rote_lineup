@@ -28,6 +28,7 @@ export function RosterAddForm({ teamId, roster, takenNames }: { teamId: string; 
       roster={roster}
       takenNames={taken}
       matchRoster={false}
+      placeholder="여기에 이름을 적거나 붙여넣으세요"
       submitLabel={(n) => `${n}명 팀원으로 저장`}
       onSubmit={onSubmit}
     />
