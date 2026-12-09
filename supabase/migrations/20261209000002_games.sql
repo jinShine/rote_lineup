@@ -466,6 +466,40 @@ begin
 end;
 $$;
 
+-- ───────────────────────── RPC: remove_attendees ─────────────────────────
+-- 참석자 여러 명을 한 번에 뺀다(참석자 화면 [전체 해제]). 뺀 행 수를 돌려준다.
+--   * null id·null 배열이나 다른 경기의 참석자 id가 섞이면 아무것도 지우지 않고 invalid_attendee.
+--   * 이미 없는 id는 무시한다(다른 사람이 먼저 뺀 경우. remove_attendee의 not_found를 화면이 성공으로 보는 것과 같다).
+create function public.remove_attendees(p_game uuid, p_attendees uuid[])
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_n int;
+begin
+  perform public.lock_game_for_member(p_game);
+  perform public.assert_not_drawn(p_game);
+
+  if p_attendees is null
+     or exists (select 1 from unnest(p_attendees) as u(aid) where u.aid is null)
+     or exists (
+       select 1 from public.attendees a
+        where a.id = any (p_attendees) and a.game_id <> p_game
+     ) then
+    raise exception 'invalid_attendee';
+  end if;
+
+  delete from public.attendees a where a.game_id = p_game and a.id = any (p_attendees);
+  get diagnostics v_n = row_count;
+  if v_n > 0 then
+    perform public.bump_game(p_game);
+  end if;
+  return v_n;
+end;
+$$;
+
 -- ───────────────────────── RPC: rename_temp_attendee ─────────────────────────
 -- 임시 선수만 이름을 바꾼다(저장된 팀원은 멤버 관리에서 바꾼다): 아니면 not_temp
 create function public.rename_temp_attendee(p_attendee uuid, p_name text)
@@ -518,6 +552,7 @@ revoke execute on function
   public.attendee_name_taken(uuid, uuid, text, uuid),
   public.add_attendees(uuid, uuid[], text[]),
   public.remove_attendee(uuid),
+  public.remove_attendees(uuid, uuid[]),
   public.rename_temp_attendee(uuid, text)
 from public, anon;
 
@@ -531,6 +566,7 @@ from authenticated;
 grant execute on function
   public.add_attendees(uuid, uuid[], text[]),
   public.remove_attendee(uuid),
+  public.remove_attendees(uuid, uuid[]),
   public.rename_temp_attendee(uuid, text)
 to authenticated;
 

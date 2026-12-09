@@ -82,6 +82,8 @@ export async function createGame(teamId: string, input: GameSetupInput): Promise
 export type AttendeeRow = { id: string; playerId: string | null; tempName: string | null; name: string };
 
 const TEMPS_MAX = 60;
+// 한 번에 뺄 수 있는 참석자 수(요청 크기 제한)
+const ATTENDEES_MAX = 500;
 
 type AttendeeDb = { id: string; player_id: string | null; temp_name: string | null; name_snapshot: string };
 const toRow = (a: AttendeeDb): AttendeeRow => ({ id: a.id, playerId: a.player_id, tempName: a.temp_name, name: a.name_snapshot });
@@ -111,6 +113,17 @@ export async function removeAttendee(attendeeId: string): Promise<ActionResult> 
   const { error } = await supabase.rpc("remove_attendee", { p_attendee: attendeeId });
   if (error) return { ok: false, reason: rpcReason(error) };
   return { ok: true, data: undefined };
+}
+
+// 참석자 여러 명을 한 번에 뺀다([전체 해제]). 다른 경기 참석자 id가 섞이면 서버가 거부한다(invalid_attendee)
+export async function removeAttendees(gameId: string, attendeeIds: string[]): Promise<ActionResult<{ removed: number }>> {
+  if (!UUID_RE.test(gameId) || !Array.isArray(attendeeIds) || attendeeIds.length > ATTENDEES_MAX) return { ok: false, reason: "invalid_input" };
+  if (!attendeeIds.every((id) => typeof id === "string" && UUID_RE.test(id))) return { ok: false, reason: "invalid_attendee" };
+  if (attendeeIds.length === 0) return { ok: true, data: { removed: 0 } };
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("remove_attendees", { p_game: gameId, p_attendees: attendeeIds });
+  if (error) return { ok: false, reason: rpcReason(error) };
+  return { ok: true, data: { removed: (data as number) ?? 0 } };
 }
 
 // 임시 선수 이름만 바꾼다. 저장된 이름(정규화 후)을 돌려준다

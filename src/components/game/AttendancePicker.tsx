@@ -10,7 +10,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 import { PasteResolver } from "@/components/roster/PasteResolver";
 import { RedrawConfirmSheet } from "@/components/game/RedrawConfirmSheet";
-import { addAttendees, clearDraw, removeAttendee, renameTemp, type AttendeeRow } from "@/features/games/actions";
+import { addAttendees, clearDraw, removeAttendee, removeAttendees, renameTemp, type AttendeeRow } from "@/features/games/actions";
 import type { PasteItem, RosterEntry } from "@/lib/names";
 import { NAME_MAX, normalizeName } from "@/lib/validate";
 import { useServerRev } from "@/lib/game/useServerRev";
@@ -72,7 +72,10 @@ export function AttendancePicker({
 }: Props) {
   const router = useRouter();
   const toast = useToast();
-  const [tab, setTab] = useState<"load" | "paste">("load");
+  // 붙여넣기 칸을 비우려고 추가에 성공할 때마다 바꾼다
+  const [pasteKey, setPasteKey] = useState(0);
+  // 숨겨진(Activity) 화면도 DOM에 남으므로 고정 id 대신 useId
+  const pasteTitleId = useId();
   const [rows, setRows] = useState<AttendeeRow[]>(attendees);
   // 서버 리비전이 바뀌면(router.refresh로 다른 사람의 변경을 받거나 다른 화면에서 돌아옴) 서버 목록으로 다시 맞춘다
   useServerRev(serverRev, () => setRows(attendees));
@@ -147,6 +150,21 @@ export function AttendancePicker({
     }
   };
 
+  // [전체 해제]: 팀원 참석자를 한 번의 호출로 뺀다(임시 선수는 남긴다). 실패하면 되돌린다
+  const removeAllMembers = async () => {
+    const targets = rows.filter((r) => r.playerId !== null && !r.id.startsWith("pending:"));
+    if (targets.length === 0) return;
+    const keys = targets.map((r) => r.playerId ?? r.id);
+    setRows((cur) => cur.filter((r) => !targets.some((t) => t.id === r.id)));
+    setBusyFor(keys, true);
+    const res = await removeAttendees(gameId, targets.map((t) => t.id));
+    setBusyFor(keys, false);
+    if (!res.ok) {
+      setRows((cur) => [...cur, ...targets.filter((t) => !cur.some((r) => r.id === t.id))]);
+      failed(res.reason);
+    }
+  };
+
   const toggle = (p: AttendPlayer) => {
     if (busy.has(p.id)) return;
     const row = byPlayer.get(p.id);
@@ -174,7 +192,7 @@ export function AttendancePicker({
     const added = res.data.added;
     setRows((cur) => [...cur.filter((r) => !added.some((a) => a.id === r.id)), ...added]);
     toast(added.length > 0 ? `${added.length}명을 참석자로 추가했어요` : "이미 모두 참석자예요");
-    setTab("load");
+    setPasteKey((k) => k + 1);
   };
 
   // 추첨을 되돌리고(팀 배정·배치 삭제) 이 화면을 새로 불러와 편집 상태로 돌아온다
@@ -190,7 +208,26 @@ export function AttendancePicker({
 
   // 명단에 보일 팀원: 보관 안 된 팀원 + 보관됐지만 이미 참석 중인 팀원
   const visiblePlayers = players.filter((p) => !p.archived || byPlayer.has(p.id));
-  const roster: RosterEntry[] = players.filter((p) => !p.archived).map((p) => ({ id: p.id, displayName: p.displayName }));
+  const activePlayers = players.filter((p) => !p.archived);
+  const roster: RosterEntry[] = activePlayers.map((p) => ({ id: p.id, displayName: p.displayName }));
+  const unpicked = activePlayers.filter((p) => !byPlayer.has(p.id));
+  const memberCount = rows.filter((r) => r.playerId !== null).length;
+
+  // "참석자 N명 / 팀원 M명" + [전체 선택] [전체 해제]. 추첨 뒤·저장 중에는 비활성
+  const bulkRow = (
+    <div className="mb-1 flex min-h-11 items-center gap-2">
+      <span data-testid="attend-counts" className="text-[13px] text-sub">
+        참석자 <b className="text-text">{count}명</b> / 팀원 {activePlayers.length}명
+      </span>
+      <span className="flex-1" />
+      <TextAction disabled={drawn || anyBusy || unpicked.length === 0} onClick={() => void addPlayers(unpicked)}>
+        전체 선택
+      </TextAction>
+      <TextAction disabled={drawn || anyBusy || memberCount === 0} onClick={() => void removeAllMembers()}>
+        전체 해제
+      </TextAction>
+    </div>
+  );
 
   return (
     <>
@@ -212,6 +249,7 @@ export function AttendancePicker({
                 </span>
               </button>
             </div>
+            {bulkRow}
             <ul className="divide-y divide-line">
               {rows.map((r) => {
                 const p = r.playerId ? players.find((x) => x.id === r.playerId) : undefined;
@@ -232,116 +270,88 @@ export function AttendancePicker({
           </>
         ) : (
           <>
-            <div role="tablist" aria-label="참석자 추가 방식" className="-mx-[18px] mb-2.5 flex border-b border-line px-[18px]">
-              {(
-                [
-                  ["load", "명단 불러오기"],
-                  ["paste", "붙여넣기"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === key}
-                  onClick={() => setTab(key)}
-                  className={`mr-[18px] min-h-11 border-b-2 px-1 py-3 text-sm font-bold ${
-                    tab === key ? "border-lime text-text" : "border-transparent text-sub"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <section aria-labelledby={pasteTitleId} className="mb-4">
+              <h2 id={pasteTitleId} className="mt-1 text-sm font-extrabold">
+                투표 결과 붙여넣기
+              </h2>
+              <p className="mt-0.5 break-keep text-[13px] text-sub">카톡·밴드 투표 명단을 붙여넣으면 자동으로 체크돼요</p>
+              <PasteResolver
+                key={pasteKey}
+                roster={roster}
+                takenNames={takenNames}
+                matchRoster
+                submitPlacement="inline"
+                submitLabel={(n) => `${n}명 참석자로 추가`}
+                onSubmit={onPaste}
+              />
+            </section>
+
+            {bulkRow}
+            <div className="mb-1 flex min-h-11 items-center gap-2">
+              <span className="text-[13px] text-sub">팀원 명단 · 다음 경기에도 그대로</span>
+              <span className="flex-1" />
+              {lastIds.length > 0 && (
+                <TextAction disabled={anyBusy} onClick={pickLast}>
+                  지난 참석자로
+                </TextAction>
+              )}
             </div>
 
-            {tab === "load" ? (
-              <>
-                <div className="mb-1 flex min-h-11 items-center gap-2">
-                  <span className="text-[13px] text-sub">팀원 명단 · 다음 경기에도 그대로</span>
-                  <span className="flex-1" />
-                  {lastIds.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={pickLast}
-                      disabled={anyBusy}
-                      className="inline-flex min-h-11 items-center"
-                    >
-                      <span className="rounded-full border border-line bg-card2 px-2.5 py-[5px] text-[11px] font-bold text-sub">
-                        지난 참석자로
-                      </span>
-                    </button>
-                  )}
-                </div>
-
-                {visiblePlayers.length === 0 && tempRows.length === 0 ? (
-                  <p className="mt-2 rounded-[18px] border border-line bg-card p-4 text-center text-[13px] text-sub">
-                    아직 등록된 팀원이 없어요. 붙여넣기로 참석자를 추가하세요.
-                  </p>
-                ) : (
-                  <ul className="divide-y divide-line">
-                    {visiblePlayers.map((p) => {
-                      const on = byPlayer.has(p.id);
-                      const pending = busy.has(p.id);
-                      return (
-                        <li key={p.id}>
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={on}
-                            aria-busy={pending}
-                            onClick={() => toggle(p)}
-                            className="flex min-h-14 w-full items-center gap-3 px-1 py-2.5 text-left"
-                          >
-                            <Avatar src={p.photoUrl} alt={p.photoUrl ? `${p.displayName} 사진` : ""} />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[15px] font-semibold">{p.displayName}</span>
-                              <span className="block text-xs text-sub">
-                                {p.mainPos ?? "포지션 미정"}
-                                {p.lastAttended ? " · 지난 경기 참석" : ""}
-                              </span>
-                            </span>
-                            <span
-                              aria-hidden="true"
-                              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] text-sm font-black ${
-                                on ? "border-lime bg-lime text-bg" : "border-line"
-                              } ${pending ? "opacity-60" : ""}`}
-                            >
-                              {on ? "✓" : ""}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                    {tempRows.map((r) => (
-                      <li key={r.id} className="flex min-h-14 items-center gap-3 px-1 py-2">
-                        <Avatar />
-                        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
-                          <span className="truncate">{r.name}</span>
-                          <Chip>임시</Chip>
-                        </span>
-                        <TextAction label={`${r.name} 이름 수정`} onClick={() => setRenaming(r)}>
-                          이름 수정
-                        </TextAction>
-                        <TextAction label={`${r.name} 빼기`} onClick={() => void removeRows([r])}>
-                          빼기
-                        </TextAction>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
+            {visiblePlayers.length === 0 && tempRows.length === 0 ? (
+              <p className="mt-2 rounded-[18px] border border-line bg-card p-4 text-center text-[13px] text-sub">
+                아직 등록된 팀원이 없어요. 붙여넣기로 참석자를 추가하세요.
+              </p>
             ) : (
-              <>
-                <p className="mb-2 break-keep text-[13px] text-sub">단톡방 투표 결과를 그대로 붙여넣으세요. 쉼표나 줄바꿈으로 나눠요.</p>
-                <PasteResolver
-                  roster={roster}
-                  takenNames={takenNames}
-                  matchRoster
-                  submitPlacement="inline"
-                  submitLabel={(n) => `${n}명 참석자로 추가`}
-                  onSubmit={onPaste}
-                />
-              </>
+              <ul className="divide-y divide-line">
+                {visiblePlayers.map((p) => {
+                  const on = byPlayer.has(p.id);
+                  const pending = busy.has(p.id);
+                  return (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={on}
+                        aria-busy={pending}
+                        onClick={() => toggle(p)}
+                        className="flex min-h-14 w-full items-center gap-3 px-1 py-2.5 text-left"
+                      >
+                        <Avatar src={p.photoUrl} alt={p.photoUrl ? `${p.displayName} 사진` : ""} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[15px] font-semibold">{p.displayName}</span>
+                          <span className="block text-xs text-sub">
+                            {p.mainPos ?? "포지션 미정"}
+                            {p.lastAttended ? " · 지난 경기 참석" : ""}
+                          </span>
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] text-sm font-black ${
+                            on ? "border-lime bg-lime text-bg" : "border-line"
+                          } ${pending ? "opacity-60" : ""}`}
+                        >
+                          {on ? "✓" : ""}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {tempRows.map((r) => (
+                  <li key={r.id} className="flex min-h-14 items-center gap-3 px-1 py-2">
+                    <Avatar />
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
+                      <span className="truncate">{r.name}</span>
+                      <Chip>임시</Chip>
+                    </span>
+                    <TextAction label={`${r.name} 이름 수정`} onClick={() => setRenaming(r)}>
+                      이름 수정
+                    </TextAction>
+                    <TextAction label={`${r.name} 빼기`} onClick={() => void removeRows([r])}>
+                      빼기
+                    </TextAction>
+                  </li>
+                ))}
+              </ul>
             )}
           </>
         )}
@@ -417,9 +427,25 @@ function Summary({ count, teamCount, format }: { count: number; teamCount: numbe
 }
 
 // 행 오른쪽의 작은 글자 버튼. 터치 대상 44px
-function TextAction({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+function TextAction({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label?: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
   return (
-    <button type="button" aria-label={label} onClick={onClick} className="flex min-h-11 shrink-0 items-center px-1">
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      disabled={disabled}
+      className="flex min-h-11 shrink-0 items-center px-1 disabled:opacity-40"
+    >
       <span className="rounded-full border border-line bg-card2 px-2.5 py-[5px] text-[11px] font-bold text-sub">{children}</span>
     </button>
   );
