@@ -103,7 +103,7 @@ export async function readGame(gameId: string) {
   const db = admin();
   const { data: game, error } = await db
     .from("games")
-    .select("team_id, sport, period_mode, format, team_count, status, draft_rev")
+    .select("team_id, venue, sport, period_mode, format, team_count, status, draft_rev")
     .eq("id", gameId)
     .single();
   if (error) throw error;

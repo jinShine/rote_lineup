@@ -228,7 +228,8 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
     const res = await createGame(teamId, input);
     if (res.ok) {
       submitted.current = true;
-      router.push(`/t/${teamId}/g/${res.data.gameId}/attend`);
+      // from=new: 참석자 화면의 [뒤로]가 만들기 화면(중복 생성)이 아니라 방금 만든 경기 설정으로 간다
+      router.push(`/t/${teamId}/g/${res.data.gameId}/attend?from=new`);
       return;
     }
     setPending(false);

@@ -102,7 +102,7 @@ describe("GameSetupForm", () => {
       rental: 120,
       brk: 15,
     });
-    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/attend");
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/attend?from=new");
   });
 
   it("실패하면 오류 문구를 보여주고 이동하지 않는다", async () => {
@@ -250,7 +250,7 @@ describe("GameSetupForm Activity로 보존된 화면", () => {
     await user.type(screen.getByLabelText("장소"), "난지");
     await user.click(screen.getByRole("button", { name: /^3팀/ }));
     await user.click(screen.getByRole("button", { name: "참석자 고르기" }));
-    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/attend");
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/attend?from=new");
     rerender(form("hidden"));
     rerender(form("visible"));
     expect(screen.getByRole("button", { name: "참석자 고르기" })).toBeEnabled();

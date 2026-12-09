@@ -12,20 +12,22 @@ import type { TeamLabel } from "@/lib/teamColors";
 import { UUID_RE } from "@/lib/validate";
 
 type Params = Promise<{ teamId: string; gameId: string }>;
+type SearchParams = Promise<{ from?: string }>;
 
-export default function GameSettingsPage({ params }: { params: Params }) {
+export default function GameSettingsPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
       <Suspense fallback={<PageSkeleton />}>
-        <GameSettings params={params} />
+        <GameSettings params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function GameSettings({ params }: { params: Params }) {
+async function GameSettings({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   await connection();
   const { teamId, gameId } = await params;
+  const fromNew = (await searchParams).from === "new";
   const me = await getMembership(teamId);
   if (!me) redirect("/");
   if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
@@ -54,8 +56,11 @@ async function GameSettings({ params }: { params: Params }) {
   });
 
   const drawn = (drawnCount ?? 0) > 0;
-  // 저장하거나 뒤로 가면 들어온 곳으로: 추첨 뒤면 라인업, 아니면 참석자
-  const returnHref = `/t/${teamId}/g/${gameId}/${drawn ? "lineup" : "attend"}`;
+  // 저장하거나 뒤로 가면 들어온 곳으로: 추첨 뒤면 라인업, 아니면 참석자.
+  // 새 경기 참석자 화면(from=new)에서 왔으면 그 표시를 유지해 참석자 화면의 [뒤로]가 다시 이 설정으로 오게 한다
+  const returnHref = drawn
+    ? `/t/${teamId}/g/${gameId}/lineup`
+    : `/t/${teamId}/g/${gameId}/attend${fromNew ? "?from=new" : ""}`;
   const { date, time } = seoulDateTime(game.starts_at);
 
   return (

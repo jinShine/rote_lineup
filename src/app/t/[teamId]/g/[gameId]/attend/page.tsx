@@ -11,20 +11,23 @@ import { formatGameDateShort } from "@/lib/game/datetime";
 import { UUID_RE } from "@/lib/validate";
 
 type Params = Promise<{ teamId: string; gameId: string }>;
+type SearchParams = Promise<{ from?: string }>;
 
-export default function AttendPage({ params }: { params: Params }) {
+export default function AttendPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
       <Suspense fallback={<PageSkeleton />}>
-        <Attend params={params} />
+        <Attend params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function Attend({ params }: { params: Params }) {
+async function Attend({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   await connection();
   const { teamId, gameId } = await params;
+  // 경기를 막 만들고 왔으면 [뒤로]는 그 경기 설정으로 간다(브라우저 뒤로는 만들기 화면이라 중복 생성될 수 있다)
+  const fromNew = (await searchParams).from === "new";
   const me = await getMembership(teamId);
   if (!me) redirect("/");
   if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
@@ -100,15 +103,17 @@ async function Attend({ params }: { params: Params }) {
   }));
   const playerNames = (playerRows ?? []).map((p) => p.display_name.normalize("NFC"));
 
+  const settingsHref = `/t/${teamId}/g/${gameId}/settings${fromNew ? "?from=new" : ""}`;
+
   return (
     <>
       <Header
         title="참석자"
-        backHref={`/t/${teamId}`}
+        backHref={fromNew ? settingsHref : `/t/${teamId}`}
         right={
           <>
             {formatGameDateShort(game.starts_at)}
-            <SettingsLink href={`/t/${teamId}/g/${gameId}/settings`} />
+            <SettingsLink href={settingsHref} />
           </>
         }
       />
