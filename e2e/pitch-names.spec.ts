@@ -24,9 +24,11 @@ test("11대11 전체 보기(360px): 긴 이름은 4글자 + '…'로 줄고, 이
   const pitch = page.getByTestId("pitch");
   // 접근 이름은 전체 이름, 보이는 글자는 줄인 이름
   const longOne = pitch.getByRole("button", { name: /^황보세종대왕,/ });
-  await expect(longOne).toContainText("황보세종…");
-  await expect(longOne).not.toContainText("황보세종대왕");
-  await expect(pitch.getByRole("button", { name: /^Alexander,/ })).toContainText("Alex…");
+  // 보이는 글자만(innerText). 전체 이름 span은 컨테이너 쿼리로 숨겨져 DOM에 남는다
+  const shown = (name: RegExp) => pitch.getByRole("button", { name }).evaluate((e) => (e as HTMLElement).innerText);
+  expect(await shown(/^황보세종대왕,/)).toContain("황보세종…");
+  expect(await shown(/^황보세종대왕,/)).not.toContain("황보세종대왕");
+  expect(await shown(/^Alexander,/)).toContain("Alex…");
 
   const overlaps = await pitch.evaluate((el) => {
     type R = { l: number; r: number; t: number; b: number; who: string };
@@ -48,4 +50,21 @@ test("11대11 전체 보기(360px): 긴 이름은 4글자 + '…'로 줄고, 이
     return out;
   });
   expect(overlaps).toEqual([]);
+});
+
+test("5대5는 390px 휴대폰(경기장 354px)에서 긴 이름도 그대로, 360px에서는 4글자 + '…'", async ({ page }) => {
+  const five = ["제갈공명이", "황보세종대왕", "김민수", "이준호", "박서진", "최유리", "정하늘", "강도윤", "윤서아", "임지후"];
+  const teamId = await createTeamAs("owner", "5인 이름 FC");
+  await seedPlayers(teamId, five);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5 });
+  await seedAttendees(gameId, teamId, five);
+  await drawGameAs("owner", gameId);
+  await loginAs(page, "owner");
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  const token = page.getByTestId("pitch").getByRole("button", { name: /^제갈공명이,/ });
+  const shown = () => token.evaluate((e) => (e as HTMLElement).innerText);
+  await expect.poll(shown).toContain("제갈공명이");
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect.poll(shown).toContain("제갈공명…");
 });

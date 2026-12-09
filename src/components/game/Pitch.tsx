@@ -37,6 +37,13 @@ const TAP_SLOP = 5;
 // 빽빽한 경기장에서 이름을 줄일 때 남기는 글자 수
 const SHORT_NAME = 4;
 
+// 이름을 줄이는 경기장 폭: 9인 이상은 380px 미만(360·390px 휴대폰 모두),
+// 그보다 적으면 340px 이하(360px급 휴대폰)에서만. 390px 휴대폰(경기장 354px)의 5대5는 전체 이름
+const SHORT_SWAP = {
+  dense: { full: "@max-[380px]:hidden", short: "hidden @max-[380px]:inline" },
+  normal: { full: "@max-[341px]:hidden", short: "hidden @max-[341px]:inline" },
+} as const;
+
 // "황보세종대왕" → "황보세종…" (글자 단위, 4글자 이하는 그대로)
 function shortName(name: string): string {
   const chars = Array.from(name);
@@ -72,7 +79,7 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
   // 9인 이상 전체 보기는 선수 원을 작게
   const perTeam = Math.max(0, ...sides.map(([l]) => field.filter((t) => t.label === l).length));
   const small = !single && isBigFormat(perTeam);
-  // 9인 이상은 한 팀 보기라도 선수 간격이 좁아 이름을 줄인다(전체 이름은 접근 이름과 선수 시트에 있다)
+  // 9인 이상은 한 팀 보기라도 선수 간격이 좁아 더 넓은 경기장에서부터 이름을 줄인다(전체 이름은 접근 이름과 선수 시트에 있다)
   const dense = isBigFormat(perTeam);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>, t: PitchToken) => {
@@ -196,13 +203,13 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
                   small ? "text-[9px]" : dense ? "text-[10px]" : "text-[11px]"
                 }`}
               >
-                {dense || shortName(t.name) === t.name ? (
-                  shortName(t.name)
+                {shortName(t.name) === t.name ? (
+                  t.name
                 ) : (
-                  // 경기장이 380px보다 좁으면(작은 휴대폰) 줄인 이름으로 바꿔 보인다
+                  // 좁은 경기장에서만 줄인 이름으로 바꿔 보인다(컨테이너 쿼리, 클래스는 글자 그대로 써야 생성된다)
                   <>
-                    <span className="@max-[380px]:hidden">{t.name}</span>
-                    <span className="hidden @max-[380px]:inline">{shortName(t.name)}</span>
+                    <span className={dense ? SHORT_SWAP.dense.full : SHORT_SWAP.normal.full}>{t.name}</span>
+                    <span className={dense ? SHORT_SWAP.dense.short : SHORT_SWAP.normal.short}>{shortName(t.name)}</span>
                   </>
                 )}
               </span>
