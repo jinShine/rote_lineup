@@ -21,8 +21,8 @@ create table public.games (
   quarter_minutes    int  not null check (quarter_minutes between 5 and 90),
   rental_minutes     int  not null check (rental_minutes between 10 and 600),
   break_minutes      int  not null check (break_minutes between 0 and 120),
-  -- 보기 링크 토큰. invite_token과 같은 방식(24자리 hex)
-  share_token        text not null unique default encode(extensions.gen_random_bytes(12), 'hex'),
+  -- 보기 링크 토큰. 로그인 없이 열리는 공개 링크라 16바이트(32자리 hex, URL 그대로 사용 가능). 다시 게시해도 바뀌지 않는다
+  share_token        text not null unique default encode(extensions.gen_random_bytes(16), 'hex'),
   share_closed       boolean not null default false,
   status             text not null default 'draft' check (status in ('draft', 'published')),
   -- 초안이 바뀔 때마다 bump_game이 올린다. 게시 시점의 값을 published_rev에 남겨 "게시 후 수정됨"을 판단한다
@@ -1103,3 +1103,128 @@ $$;
 
 revoke execute on function public.update_game_settings(uuid, jsonb, jsonb) from public, anon;
 grant execute on function public.update_game_settings(uuid, jsonb, jsonb) to authenticated;
+
+-- ═════════════════════════ Task 11: 게시 · 보기 링크 ═════════════════════════
+-- 규칙(스펙 §9.7)
+--   * 게시는 경기 잠금 아래에서 DB 상태로 published_snapshot을 만든다. 클라이언트 값은 받지 않는다.
+--   * 스냅샷에는 공개 필드만 넣는다: 경기 정보, 참석자 이름·팀, 대진, 배치.
+--     uuid(참석자·선수·계정·경기·팀)·player_id·사진·메모·전화는 넣지 않는다.
+--     참석자는 경기 안에서만 쓰는 불투명 key(팀 라벨 + 팀 안 순번, 예: "A3")로 가리킨다.
+--   * 다시 게시하면 스냅샷을 통째로 바꾼다. share_token은 그대로다.
+--   * 보기 링크는 get_shared_game만 쓴다(anon 포함). 초안 테이블은 여전히 직접 읽지 못한다.
+-- 오류: not_authenticated, not_found, not_member, not_drawn
+
+-- ───────────────────────── RPC: publish_game ─────────────────────────
+-- 게시 시각을 돌려준다. published_rev = draft_rev로 "게시 안 된 변경"을 0으로 만든다
+create function public.publish_game(p_game uuid)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_at   timestamptz := now();
+  v_snap jsonb;
+begin
+  perform public.lock_game_for_member(p_game);
+
+  if not exists (
+    select 1 from public.attendees a
+     where a.game_id = p_game and a.side_id is not null and a.excluded_at is null
+  ) then
+    raise exception 'not_drawn';
+  end if;
+
+  with att as (
+    -- 팀 안 순번으로 key를 만든다(side_order가 겹치거나 비어도 유일하도록 row_number)
+    select a.id, a.name_snapshot as name, s.label as side,
+           row_number() over (partition by s.label order by a.side_order nulls last, a.created_at, a.id) as rn
+      from public.attendees a
+      join public.sides s on s.id = a.side_id
+     where a.game_id = p_game and a.excluded_at is null
+  ), k as (
+    select att.*, att.side || att.rn as key from att
+  )
+  select jsonb_build_object(
+    'game', (
+      select jsonb_build_object(
+        'starts_at', g.starts_at, 'venue', g.venue, 'sport', g.sport, 'period_mode', g.period_mode,
+        'format', g.format, 'team_count', g.team_count, 'quarter_minutes', g.quarter_minutes
+      ) from public.games g where g.id = p_game
+    ),
+    'attendees', coalesce((
+      select jsonb_agg(jsonb_build_object('key', k.key, 'name', k.name, 'side', k.side) order by k.side, k.rn)
+        from k
+    ), '[]'::jsonb),
+    'matches', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'order', m.order_index, 'home', h.label, 'away', w.label,
+               'slots', coalesce((
+                 select jsonb_agg(jsonb_build_object(
+                          'key', k.key, 'role', p.role, 'pos', p.position_label, 'x', p.x, 'd', p.d
+                        ) order by k.side, k.rn)
+                   from public.placements p
+                   join k on k.id = p.attendee_id
+                  where p.match_id = m.id
+               ), '[]'::jsonb)
+             ) order by m.order_index)
+        from public.matches m
+        join public.sides h on h.id = m.home_side_id
+        join public.sides w on w.id = m.away_side_id
+       where m.game_id = p_game
+    ), '[]'::jsonb)
+  ) into v_snap;
+
+  update public.games
+     set published_snapshot = v_snap,
+         published_rev = draft_rev,
+         status = 'published',
+         published_at = v_at
+   where id = p_game;
+
+  return v_at;
+end;
+$$;
+
+-- ───────────────────────── RPC: get_shared_game ─────────────────────────
+-- 보기 링크(/s/{token}). 로그인 없이 부른다. 게시본 스냅샷과 모임 이름만 돌려준다.
+-- 없는 토큰은 null(존재 여부 외의 정보를 주지 않는다), 닫힌 링크는 {"closed": true}, 게시 전은 {"unpublished": true}
+create function public.get_shared_game(p_token text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_closed boolean;
+  v_snap   jsonb;
+  v_at     timestamptz;
+  v_team   text;
+begin
+  select g.share_closed, g.published_snapshot, g.published_at, t.name
+    into v_closed, v_snap, v_at, v_team
+    from public.games g
+    join public.teams t on t.id = g.team_id
+   where g.share_token = p_token;
+  if not found then
+    return null;
+  end if;
+  if v_closed then
+    return jsonb_build_object('closed', true);
+  end if;
+  if v_snap is null then
+    return jsonb_build_object('unpublished', true);
+  end if;
+  return jsonb_build_object('team_name', v_team, 'published_at', v_at, 'snapshot', v_snap);
+end;
+$$;
+
+revoke execute on function
+  public.publish_game(uuid),
+  public.get_shared_game(text)
+from public, anon;
+
+grant execute on function public.publish_game(uuid) to authenticated;
+-- 보기 링크는 로그인 없이 연다
+grant execute on function public.get_shared_game(text) to anon, authenticated;

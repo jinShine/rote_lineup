@@ -435,3 +435,16 @@ export async function updateGameSettings(gameId: string, input: GameSetupInput):
   if (error) return fail(rpcReason(error));
   return { ok: true, data: undefined };
 }
+
+// ───────── 게시 ─────────
+
+// 지금 초안을 게시본으로 만든다(스냅샷은 DB가 만든다). 게시 바가 바로 "게시됨"으로 바뀌도록 게시된 리비전을 함께 돌려준다
+export async function publishGame(gameId: string): Promise<ActionResult<{ publishedAt: string; publishedRev: number }>> {
+  if (!UUID_RE.test(gameId)) return { ok: false, reason: "invalid_input" };
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("publish_game", { p_game: gameId });
+  if (error || typeof data !== "string") return { ok: false, reason: error ? rpcReason(error) : "unknown" };
+  // 게시는 이미 끝났다. 리비전을 못 읽어도 실패로 돌리지 않고 화면이 서버 값으로 다시 맞추게 둔다
+  const { data: game } = await supabase.from("games").select("published_rev").eq("id", gameId).maybeSingle();
+  return { ok: true, data: { publishedAt: data, publishedRev: game?.published_rev ?? 0 } };
+}

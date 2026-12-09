@@ -234,3 +234,16 @@ export async function markPublished(gameId: string) {
     .eq("id", gameId);
   if (ue) throw ue;
 }
+
+// 테스트 전용: 경기의 보기 링크 토큰
+export async function readShareToken(gameId: string): Promise<string> {
+  const { data, error } = await admin().from("games").select("share_token").eq("id", gameId).single();
+  if (error) throw error;
+  return data.share_token;
+}
+
+// 테스트 전용: 보기 링크 닫기(닫기 UI는 Plan 3)
+export async function setShareClosed(gameId: string, closed: boolean) {
+  const { error } = await admin().from("games").update({ share_closed: closed }).eq("id", gameId);
+  if (error) throw error;
+}

@@ -105,6 +105,7 @@ async function Lineup({ params }: { params: Params }) {
       everPublished={game.published_at !== null}
       backHref={drawHref}
       settingsHref={`/t/${teamId}/g/${gameId}/settings`}
+      shareHref={`/t/${teamId}/g/${gameId}/share`}
     />
   );
 }

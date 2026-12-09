@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(189);
+select plan(219);
 
 insert into auth.users (id, email) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'g-owner@test.local'),
@@ -63,7 +63,7 @@ select results_eq(
 );
 select matches(
   (select share_token from public.games where id = current_setting('t.game')::uuid),
-  '^[0-9a-f]{24}$', 'games.share_token: 24자리 hex'
+  '^[0-9a-f]{32}$', 'games.share_token: 32자리 hex'
 );
 select results_eq(
   $$ select label from public.sides where game_id = current_setting('t.game')::uuid order by label $$,
@@ -1115,6 +1115,182 @@ select results_eq(
 );
 reset role;
 
+-- ───────── 게시: publish_game · get_shared_game (Task 11) ─────────
+-- 준비(postgres): 2팀 경기 P(A: 홍길동(팀원 p1)·피2, B: 피3·피4, A팀이지만 제외된 피제), 쿼터 0(A-B)
+--   홍길동에게 사진·메모·전화를 넣어 게시본으로 새지 않는지 본다. 경기 Q는 추첨 전
+reset role;
+update public.players set photo_path = 'leak/secret-photo.jpg' where id = current_setting('t.p1')::uuid;
+insert into public.player_private (player_id, memo, phone) values (current_setting('t.p1')::uuid, '비밀메모', '010-9999-0000')
+  on conflict (player_id) do update set memo = excluded.memo, phone = excluded.phone;
+do $$ declare v_g uuid; v_q uuid; v_a uuid; v_b uuid; v_m0 uuid; begin
+  insert into public.games (team_id, starts_at, venue, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, created_by)
+    values (current_setting('t.team')::uuid, '2026-12-13 19:00+09', '상암 B구장', 'futsal', 'quarter', 5, 2, 15, 120, 15, 'eeeeeeee-0000-0000-0000-000000000001')
+    returning id into v_g;
+  insert into public.sides (game_id, label) values (v_g, 'A') returning id into v_a;
+  insert into public.sides (game_id, label) values (v_g, 'B') returning id into v_b;
+  insert into public.matches (game_id, order_index, home_side_id, away_side_id) values (v_g, 0, v_a, v_b) returning id into v_m0;
+  insert into public.attendees (game_id, team_id, player_id, name_snapshot, side_id, side_order)
+    values (v_g, current_setting('t.team')::uuid, current_setting('t.p1')::uuid, '홍길동', v_a, 0);
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot, side_id, side_order)
+    values (v_g, current_setting('t.team')::uuid, '피2', '피2', v_a, 1),
+           (v_g, current_setting('t.team')::uuid, '피3', '피3', v_b, 0),
+           (v_g, current_setting('t.team')::uuid, '피4', '피4', v_b, 1);
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot, side_id, side_order, excluded_at)
+    values (v_g, current_setting('t.team')::uuid, '피제', '피제', v_a, 2, now());
+  insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    select v_m0, a.side_id, a.id,
+           case when a.name_snapshot = '피2' then 'bench' else 'field' end,
+           case when a.name_snapshot = '피2' then null else 'GK' end,
+           50, 0.5
+      from public.attendees a where a.game_id = v_g and a.excluded_at is null;
+  perform set_config('t.pg', v_g::text, true);
+  perform set_config('t.pm0', v_m0::text, true);
+  perform set_config('t.ptok', (select share_token from public.games where id = v_g), true);
+  perform set_config('t.pslot', jsonb_build_array(jsonb_build_object(
+    'attendee_id', (select id from public.attendees where game_id = v_g and name_snapshot = '피3'),
+    'role', 'field', 'pos', 'FW', 'x', 20, 'd', 0.8
+  ))::text, true);
+
+  insert into public.games (team_id, starts_at, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, created_by)
+    values (current_setting('t.team')::uuid, now(), 'futsal', 'quarter', 5, 2, 15, 120, 15, 'eeeeeeee-0000-0000-0000-000000000001')
+    returning id into v_q;
+  insert into public.sides (game_id, label) values (v_q, 'A'), (v_q, 'B');
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot)
+    values (v_q, current_setting('t.team')::uuid, '큐1', '큐1');
+  perform set_config('t.pq', v_q::text, true);
+  perform set_config('t.qtok', (select share_token from public.games where id = v_q), true);
+end $$;
+
+select matches(
+  current_setting('t.ptok'), '^[0-9a-f]{32}$', 'games.share_token: 32자리 hex(16바이트)'
+);
+
+set local role authenticated;
+set local request.jwt.claims = '{"role":"authenticated"}';
+select throws_ok(
+  $$ select public.publish_game(current_setting('t.pg')::uuid) $$,
+  'P0001', 'not_authenticated', '로그인 없이 publish_game → not_authenticated'
+);
+
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000003","role":"authenticated"}';
+select throws_ok(
+  $$ select public.publish_game(current_setting('t.pg')::uuid) $$,
+  'P0001', 'not_member', 'outsider: publish_game → not_member'
+);
+
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select throws_ok(
+  $$ select public.publish_game('00000000-0000-0000-0000-000000000000'::uuid) $$,
+  'P0001', 'not_found', '없는 경기 publish_game → not_found'
+);
+select throws_ok(
+  $$ select public.publish_game(current_setting('t.pq')::uuid) $$,
+  'P0001', 'not_drawn', '추첨 전 경기 publish_game → not_drawn'
+);
+select is(
+  public.get_shared_game(current_setting('t.ptok')),
+  '{"unpublished": true}'::jsonb, '게시 전 get_shared_game → {"unpublished": true}'
+);
+select is(public.get_shared_game('nope'), null, '없는 토큰 get_shared_game → null');
+
+-- 게시
+select lives_ok(
+  $$ select set_config('t.pat', public.publish_game(current_setting('t.pg')::uuid)::text, true) $$,
+  'member: publish_game 성공'
+);
+select results_eq(
+  $$ select status, published_rev = draft_rev, published_at = current_setting('t.pat')::timestamptz, share_token
+       from public.games where id = current_setting('t.pg')::uuid $$,
+  $$ values ('published'::text, true, true, current_setting('t.ptok')) $$,
+  '게시 → status published, published_rev = draft_rev, published_at = 반환값, 토큰 그대로'
+);
+select is(
+  (select (published_snapshot -> 'game') - 'starts_at' from public.games where id = current_setting('t.pg')::uuid),
+  '{"venue":"상암 B구장","sport":"futsal","period_mode":"quarter","format":5,"team_count":2,"quarter_minutes":15}'::jsonb,
+  '스냅샷 game: 공개 경기 정보'
+);
+select is(
+  (select (published_snapshot #>> '{game,starts_at}')::timestamptz from public.games where id = current_setting('t.pg')::uuid),
+  '2026-12-13 19:00+09'::timestamptz, '스냅샷 game.starts_at'
+);
+select is(
+  (select published_snapshot -> 'attendees' from public.games where id = current_setting('t.pg')::uuid),
+  '[{"key":"A1","name":"홍길동","side":"A"},{"key":"A2","name":"피2","side":"A"},
+    {"key":"B1","name":"피3","side":"B"},{"key":"B2","name":"피4","side":"B"}]'::jsonb,
+  '스냅샷 attendees: 팀·순서대로, 불투명 key, 제외된 참석자 없음'
+);
+select is(
+  (select published_snapshot -> 'matches' from public.games where id = current_setting('t.pg')::uuid),
+  '[{"order":0,"home":"A","away":"B","slots":[
+     {"key":"A1","role":"field","pos":"GK","x":50,"d":0.5},
+     {"key":"A2","role":"bench","pos":null,"x":50,"d":0.5},
+     {"key":"B1","role":"field","pos":"GK","x":50,"d":0.5},
+     {"key":"B2","role":"field","pos":"GK","x":50,"d":0.5}]}]'::jsonb,
+  '스냅샷 matches: 대진과 배치(key로)'
+);
+select doesnt_match(
+  (select published_snapshot::text from public.games where id = current_setting('t.pg')::uuid),
+  '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-',
+  '스냅샷: uuid(참석자·선수·계정·경기 id)가 없다'
+);
+select doesnt_match(
+  (select published_snapshot::text from public.games where id = current_setting('t.pg')::uuid),
+  'player_id|photo|memo|phone|secret|비밀메모|010-|eeeeeeee',
+  '스냅샷: player_id·사진·메모·전화·user id가 없다'
+);
+
+-- 게시 뒤 편집: 차이 1, 게시본은 그대로
+select lives_ok(
+  $$ select public.save_slots(current_setting('t.pm0')::uuid, current_setting('t.pslot')::jsonb) $$,
+  'member: 게시 뒤 save_slots'
+);
+select is(
+  (select draft_rev - published_rev from public.games where id = current_setting('t.pg')::uuid),
+  1, '게시 뒤 편집 → draft_rev - published_rev = 1'
+);
+select is(
+  (select published_snapshot #> '{matches,0,slots,2}' from public.games where id = current_setting('t.pg')::uuid),
+  '{"key":"B1","role":"field","pos":"GK","x":50,"d":0.5}'::jsonb,
+  '게시 뒤 편집은 게시본에 들어가지 않는다'
+);
+select is(
+  public.get_shared_game(current_setting('t.ptok')) #> '{snapshot,matches,0,slots,2}',
+  '{"key":"B1","role":"field","pos":"GK","x":50,"d":0.5}'::jsonb,
+  'get_shared_game: 게시 뒤 초안 편집이 보이지 않는다'
+);
+select results_eq(
+  $$ select r ->> 'team_name', (r ->> 'published_at')::timestamptz = current_setting('t.pat')::timestamptz,
+            r -> 'snapshot' = (select published_snapshot from public.games where id = current_setting('t.pg')::uuid),
+            (select array_agg(k order by k) from jsonb_object_keys(r) as k)
+       from (select public.get_shared_game(current_setting('t.ptok')) as r) x $$,
+  $$ values ('FC 경기'::text, true, true, array['published_at', 'snapshot', 'team_name']) $$,
+  'get_shared_game: team_name · published_at · snapshot만'
+);
+
+-- 다시 게시: 같은 토큰, 새 배치
+select lives_ok(
+  $$ select public.publish_game(current_setting('t.pg')::uuid) $$,
+  'member: 다시 게시'
+);
+select results_eq(
+  $$ select draft_rev - published_rev, share_token, published_snapshot #> '{matches,0,slots,2}'
+       from public.games where id = current_setting('t.pg')::uuid $$,
+  $$ values (0, current_setting('t.ptok'), '{"key":"B1","role":"field","pos":"FW","x":20,"d":0.8}'::jsonb) $$,
+  '다시 게시 → 차이 0, 토큰 그대로, 게시본이 새 배치로 바뀐다'
+);
+
+-- 링크 닫힘
+reset role;
+update public.games set share_closed = true where id = current_setting('t.pg')::uuid;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select is(
+  public.get_shared_game(current_setting('t.ptok')),
+  '{"closed": true}'::jsonb, '닫힌 링크 get_shared_game → {"closed": true}'
+);
+reset role;
+update public.games set share_closed = false where id = current_setting('t.pg')::uuid;
+
 -- ───────── anon ─────────
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
@@ -1160,6 +1336,32 @@ select throws_ok(
 select throws_ok(
   $$ select public.update_game_settings(current_setting('t.sg')::uuid, '{}'::jsonb, null) $$,
   '42501', null, 'anon: update_game_settings 실행 불가'
+);
+select throws_ok(
+  $$ select public.publish_game(current_setting('t.pg')::uuid) $$,
+  '42501', null, 'anon: publish_game 실행 불가'
+);
+select is(
+  public.get_shared_game(current_setting('t.ptok')) ->> 'team_name',
+  'FC 경기', 'anon: get_shared_game으로 게시본을 읽는다'
+);
+select is(
+  public.get_shared_game(current_setting('t.ptok')) #>> '{snapshot,attendees,0,name}',
+  '홍길동', 'anon: 게시본에 선수 이름이 있다'
+);
+select doesnt_match(
+  public.get_shared_game(current_setting('t.ptok'))::text,
+  '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|player_id|photo|memo|phone|secret|비밀메모|010-',
+  'anon: get_shared_game 결과에 uuid·내부 정보가 없다'
+);
+select is(
+  public.get_shared_game(current_setting('t.qtok')),
+  '{"unpublished": true}'::jsonb, 'anon: 게시 전 → {"unpublished": true}'
+);
+select is(public.get_shared_game('nope'), null, 'anon: 없는 토큰 → null');
+select throws_ok(
+  $$ select published_snapshot from public.games where share_token = current_setting('t.ptok') $$,
+  '42501', null, 'anon: 게시 뒤에도 games 직접 읽기 불가'
 );
 
 select * from finish();

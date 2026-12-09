@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Header } from "@/components/ui/Header";
 import { TeamBadge } from "@/components/ui/TeamBadge";
@@ -11,7 +12,8 @@ import { PublishBar } from "@/components/game/PublishBar";
 import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
 import { SaveBadge, type SaveState } from "@/components/game/SaveBadge";
 import { SettingsLink } from "@/components/game/SettingsLink";
-import { addMatch, copyPrevious, saveSlots } from "@/features/games/actions";
+import { TeamViewToggle } from "@/components/game/TeamViewToggle";
+import { addMatch, copyPrevious, publishGame, saveSlots } from "@/features/games/actions";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
 import { periodLabel } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
@@ -35,12 +37,17 @@ type Props = {
   everPublished: boolean;
   backHref: string;
   settingsHref: string;
+  // 게시 뒤 가는 공유 화면
+  shareHref: string;
 };
 
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
 type Op = { matchId: string; rows: Slot[] };
 
 const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
+const PUBLISH_FAILED = "게시하지 못했어요. 잠시 후 다시 시도해주세요.";
+// 게시 토스트를 잠깐 보여준 뒤 공유 화면으로 간다(프로토타입 v3)
+const SHARE_DELAY_MS = 700;
 
 // 기존 행을 같은 선수의 새 행으로 바꾼다
 function merge(list: Slot[], rows: Slot[]): Slot[] {
@@ -51,8 +58,9 @@ function merge(list: Slot[], rows: Slot[]): Slot[] {
 }
 
 export function LineupEditor(props: Props) {
-  const { gameId, sport, periodMode, format, minutes, attendees, publishedRev, everPublished, backHref, settingsHref } = props;
+  const { gameId, sport, periodMode, format, minutes, attendees, backHref, settingsHref, shareHref } = props;
   const toast = useToast();
+  const router = useRouter();
 
   const [matches, setMatches] = useState(props.matches);
   const [slots, setSlots] = useState(props.slots);
@@ -63,6 +71,14 @@ export function LineupEditor(props: Props) {
   const [save, setSave] = useState<SaveState>("saved");
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [publishedRev, setPublishedRev] = useState(props.publishedRev);
+  const [everPublished, setEverPublished] = useState(props.everPublished);
+  const [publishing, setPublishing] = useState(false);
+  // 다른 사람이 게시해 published_rev가 올라와도 게시 바가 따라간다(draft_rev는 그대로일 수 있다)
+  useServerRev(props.publishedRev, () => {
+    setPublishedRev((r) => Math.max(r, props.publishedRev));
+    if (props.everPublished) setEverPublished(true);
+  });
   useServerRev(props.draftRev, () => {
     setMatches(props.matches);
     setSlots(props.slots);
@@ -187,6 +203,22 @@ export function LineupEditor(props: Props) {
     setBusy(false);
   };
 
+  const onPublish = async () => {
+    if (publishing) return;
+    setPublishing(true);
+    const res = await publishGame(gameId);
+    if (res.ok) {
+      // 서버 응답을 기다리지 않고 게시 바를 바로 "게시됨"으로 바꾼다
+      setPublishedRev((r) => Math.max(r, res.data.publishedRev));
+      setEverPublished(true);
+      toast("게시했어요 · 같은 링크에 바로 반영돼요");
+      setTimeout(() => router.push(shareHref), SHARE_DELAY_MS);
+    } else {
+      toast(res.reason === "not_drawn" ? "팀 추첨을 먼저 해주세요" : PUBLISH_FAILED);
+    }
+    setPublishing(false);
+  };
+
   const tokens: PitchToken[] = curSlots.flatMap((s) => {
     const a = info.get(s.attendeeId);
     return a ? [{ attendeeId: s.attendeeId, name: a.name, label: a.label, role: s.role, pos: s.pos, x: s.x, d: s.d }] : [];
@@ -233,27 +265,7 @@ export function LineupEditor(props: Props) {
               </span>
             </div>
 
-            {big && (
-              <div role="group" aria-label="보기" className="mb-2 flex gap-1 rounded-[14px] border border-line bg-card p-[3px]">
-                {([match.home, match.away, "all"] as const).map((k) => {
-                  const on = view === k;
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setViewPref(k)}
-                      className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-[10px] text-xs font-bold ${
-                        on ? "bg-card2 text-text shadow-[inset_0_0_0_1.5px_var(--color-lime)]" : "text-sub"
-                      }`}
-                    >
-                      {k !== "all" && <TeamBadge label={k} />}
-                      {k === "all" ? "전체" : `${k}팀만`}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {big && <TeamViewToggle home={match.home} away={match.away} value={view} onChange={setViewPref} />}
 
             <Pitch
               sport={sport}
@@ -273,8 +285,14 @@ export function LineupEditor(props: Props) {
         )}
       </div>
 
-      {/* TODO(Task 11): 게시·공유 연결 */}
-      <PublishBar draftRev={draftRev} publishedRev={publishedRev} everPublished={everPublished} />
+      <PublishBar
+        draftRev={draftRev}
+        publishedRev={publishedRev}
+        everPublished={everPublished}
+        publishing={publishing}
+        onPublish={onPublish}
+        onShare={() => router.push(shareHref)}
+      />
 
       <PlayerActionSheet
         player={sheetPlayer}
