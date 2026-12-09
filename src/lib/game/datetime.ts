@@ -40,3 +40,18 @@ export function formatGameDateShort(iso: string): string {
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("month")}/${get("day")} (${get("weekday")})`;
 }
+
+// 저장된 시각을 날짜(YYYY-MM-DD)·시간(HH:mm) 입력값으로 나눈다(서울 기준). toSeoulIso의 반대
+export function seoulDateTime(iso: string): { date: string; time: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return { date: `${get("year")}-${get("month")}-${get("day")}`, time: `${get("hour")}:${get("minute")}` };
+}

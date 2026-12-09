@@ -5,7 +5,7 @@ import { rpcReason, type ActionResult } from "@/lib/action-result";
 import { NAME_MAX, normalizeName, UUID_RE } from "@/lib/validate";
 import { canUseHalf, FORMATS, PRESETS, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
 import { buildDrawPayload, matchDefaultSlots, type DrawMatch } from "@/lib/game/draw";
-import { copySlots, type Slot } from "@/lib/game/placements";
+import { copySlots, reflowSlots, type Slot } from "@/lib/game/placements";
 import type { TeamLabel } from "@/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_RANGE } from "@/lib/game/periods";
 
@@ -24,31 +24,44 @@ export type GameSetupInput = {
 const VENUE_MAX = 60;
 const inRange = (v: number, r: { min: number; max: number }) => Number.isInteger(v) && v >= r.min && v <= r.max;
 
+// 경기 만들기·설정 바꾸기 공용 입력 검사. 통과하면 다듬은 장소와 ISO 시작 시각을 돌려준다
+function checkSetup(input: GameSetupInput): { venue: string; startsAt: string } | null {
+  if (!input || typeof input !== "object") return null;
+  const { sport, periodMode, format, teamCount, qmin, rental, brk } = input;
+  const venue = typeof input.venue === "string" ? input.venue.trim() : "";
+  if (sport !== "futsal" && sport !== "soccer") return null;
+  if (periodMode !== "quarter" && periodMode !== "half") return null;
+  if (teamCount !== 2 && teamCount !== 3) return null;
+  if (!FORMATS[sport].includes(format)) return null;
+  if (periodMode === "half" && !canUseHalf(sport, teamCount)) return null;
+  if (!inRange(qmin, TIME_RANGE.quarter) || !inRange(rental, TIME_RANGE.rental) || !inRange(brk, TIME_RANGE.brk)) return null;
+  if (venue.length > VENUE_MAX) return null;
+  if (typeof input.startsAt !== "string" || Number.isNaN(Date.parse(input.startsAt))) return null;
+  return { venue, startsAt: new Date(input.startsAt).toISOString() };
+}
+
+// 추천 쿼터 수만큼의 대진
+function recommendedPairs(input: GameSetupInput): [TeamLabel, TeamLabel][] {
+  const { teamCount, periodMode, qmin, rental, brk } = input;
+  const { n } = recommendPeriods({ teamCount, periodMode, qmin, rental, brk });
+  return Array.from({ length: n }, (_, i) => pairingAt(teamCount, i));
+}
+
 // 쿼터 수 n은 클라이언트 값을 믿지 않고 여기서 다시 계산한다
 export async function createGame(teamId: string, input: GameSetupInput): Promise<ActionResult<{ gameId: string }>> {
   const fail = (reason: string): ActionResult<{ gameId: string }> => ({ ok: false, reason });
-  if (!UUID_RE.test(teamId) || !input) return fail("invalid_input");
+  if (!UUID_RE.test(teamId)) return fail("invalid_input");
+  const clean = checkSetup(input);
+  if (!clean) return fail("invalid_input");
 
   const { sport, periodMode, format, teamCount, qmin, rental, brk } = input;
-  const venue = typeof input.venue === "string" ? input.venue.trim() : "";
-  if (sport !== "futsal" && sport !== "soccer") return fail("invalid_input");
-  if (periodMode !== "quarter" && periodMode !== "half") return fail("invalid_input");
-  if (teamCount !== 2 && teamCount !== 3) return fail("invalid_input");
-  if (!FORMATS[sport].includes(format)) return fail("invalid_input");
-  if (periodMode === "half" && !canUseHalf(sport, teamCount)) return fail("invalid_input");
-  if (!inRange(qmin, TIME_RANGE.quarter) || !inRange(rental, TIME_RANGE.rental) || !inRange(brk, TIME_RANGE.brk)) {
-    return fail("invalid_input");
-  }
-  if (venue.length > VENUE_MAX) return fail("invalid_input");
-  if (typeof input.startsAt !== "string" || Number.isNaN(Date.parse(input.startsAt))) return fail("invalid_input");
-
-  const { n } = recommendPeriods({ teamCount, periodMode, qmin, rental, brk });
-  const pairs = Array.from({ length: n }, (_, i) => pairingAt(teamCount, i));
+  const { venue } = clean;
+  const pairs = recommendedPairs(input);
 
   const supabase = await createServerSupabase();
   const { data, error } = await supabase.rpc("create_game", {
     p_team: teamId,
-    p_starts_at: new Date(input.startsAt).toISOString(),
+    p_starts_at: clean.startsAt,
     p_venue: venue,
     p_sport: sport,
     p_period_mode: periodMode,
@@ -168,6 +181,7 @@ type Supa = Awaited<ReturnType<typeof createServerSupabase>>;
 
 type GameFrame = {
   sport: Sport;
+  format: number;
   teamCount: TeamCount;
   periodMode: PeriodMode;
   preset: { pos: string; x: number; d: number }[];
@@ -205,6 +219,7 @@ async function readGameFrame(supabase: Supa, gameId: string): Promise<ActionResu
     ok: true,
     data: {
       sport: game.sport as Sport,
+      format: game.format,
       teamCount: game.team_count as TeamCount,
       periodMode: game.period_mode as PeriodMode,
       preset,
@@ -350,4 +365,73 @@ export async function copyPrevious(matchId: string): Promise<ActionResult<{ slot
   const byId = new Map(changed.map((c) => [c.attendeeId, c]));
   const slots = current.map(toSlot).map((s) => byId.get(s.attendeeId) ?? s);
   return { ok: true, data: { slots, draftRev: rev as number } };
+}
+
+// ───────── 경기 설정 ─────────
+
+// 시간·장소·날짜·진행 방식·경기 인원을 바꾼다. 쿼터는 더하거나 지우지 않는다(스펙 §9.4).
+// 추첨 뒤 경기 인원이 바뀌면 모든 쿼터의 배치를 DB 상태에서 reflowSlots로 다시 계산해 함께 보낸다(스펙 §9.5).
+// 추첨 전 팀 수가 바뀌면 추천 대진(pairs)으로 쿼터를 새로 만든다
+export async function updateGameSettings(gameId: string, input: GameSetupInput): Promise<ActionResult> {
+  const fail = (reason: string): ActionResult => ({ ok: false, reason });
+  if (!UUID_RE.test(gameId)) return fail("invalid_input");
+  const clean = checkSetup(input);
+  if (!clean) return fail("invalid_input");
+  const { sport, periodMode, format, teamCount, qmin, rental, brk } = input;
+
+  const supabase = await createServerSupabase();
+  const frame = await readGameFrame(supabase, gameId);
+  if (!frame.ok) return frame;
+  const old = frame.data;
+
+  const { data: drawnRows, error: de } = await supabase
+    .from("attendees")
+    .select("id, side_id, side_order")
+    .eq("game_id", gameId)
+    .is("excluded_at", null)
+    .not("side_id", "is", null);
+  if (de || !drawnRows) return fail("unknown");
+  const drawn = drawnRows.length > 0;
+  if (drawn && (sport !== old.sport || teamCount !== old.teamCount)) return fail("already_drawn");
+
+  const fields: Record<string, unknown> = {
+    starts_at: clean.startsAt,
+    venue: clean.venue,
+    sport,
+    period_mode: periodMode,
+    format,
+    team_count: teamCount,
+    qmin,
+    rental,
+    brk,
+  };
+  if (teamCount !== old.teamCount) fields.pairs = recommendedPairs(input);
+
+  let slots: { match_id: string; slots: ReturnType<typeof toRpcSlot>[] }[] | null = null;
+  if (drawn && format !== old.format) {
+    const preset = PRESETS[sport][format];
+    const matchIds = old.matches.map((m) => m.id);
+    const { data: rows, error: pe } = await supabase
+      .from("placements")
+      .select("match_id, side_id, attendee_id, role, position_label, x, d")
+      .in("match_id", matchIds);
+    if (pe || !rows) return fail("unknown");
+    // 팀 안 순서(side_order)대로 줄 세운다. 기본 배치가 이 순서로 프리셋을 채우므로 GK가 앞에 온다
+    const orderOf = new Map(drawnRows.map((a) => [a.id, a.side_order ?? 0]));
+    slots = old.matches.map((m) => {
+      const sides = [old.sideId.get(m.home), old.sideId.get(m.away)];
+      const next = sides.flatMap((side) => {
+        const team = rows
+          .filter((r) => r.match_id === m.id && r.side_id === side)
+          .sort((a, b) => (orderOf.get(a.attendee_id) ?? 0) - (orderOf.get(b.attendee_id) ?? 0))
+          .map(toSlot);
+        return reflowSlots(team, preset);
+      });
+      return { match_id: m.id, slots: next.map(toRpcSlot) };
+    });
+  }
+
+  const { error } = await supabase.rpc("update_game_settings", { p_game: gameId, p_fields: fields, p_slots: slots });
+  if (error) return fail(rpcReason(error));
+  return { ok: true, data: undefined };
 }

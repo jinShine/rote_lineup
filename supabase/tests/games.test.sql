@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(148);
+select plan(189);
 
 insert into auth.users (id, email) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'g-owner@test.local'),
@@ -839,6 +839,282 @@ select throws_ok(
 );
 reset role;
 
+-- ───────── 경기 설정: update_game_settings (Task 10) ─────────
+-- 준비(postgres)
+--   SG: 풋살 5대5 · 2팀 · 쿼터 2개(A-B), 추첨 완료. A: 설1~설5, B: 설6~설10, 전원 필드 배치
+--   SN: 풋살 5대5 · 2팀 · 쿼터 1개, 추첨 전(참석자 2명)
+reset role;
+do $$ declare v_g uuid; v_a uuid; v_b uuid; v_m0 uuid; v_m1 uuid; v_n uuid; v_na uuid; v_nb uuid; begin
+  insert into public.games (team_id, starts_at, venue, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, created_by)
+    values (current_setting('t.team')::uuid, '2026-12-20 19:00+09', '상암', 'futsal', 'quarter', 5, 2, 15, 120, 15, 'eeeeeeee-0000-0000-0000-000000000001')
+    returning id into v_g;
+  insert into public.sides (game_id, label) values (v_g, 'A') returning id into v_a;
+  insert into public.sides (game_id, label) values (v_g, 'B') returning id into v_b;
+  insert into public.matches (game_id, order_index, home_side_id, away_side_id) values (v_g, 0, v_a, v_b) returning id into v_m0;
+  insert into public.matches (game_id, order_index, home_side_id, away_side_id) values (v_g, 1, v_a, v_b) returning id into v_m1;
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot, side_id, side_order)
+    select v_g, current_setting('t.team')::uuid, '설' || i, '설' || i, case when i <= 5 then v_a else v_b end, (i - 1) % 5
+      from generate_series(1, 10) as i;
+  insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    select m.id, a.side_id, a.id, 'field', 'DF', 50, 0.4
+      from public.attendees a cross join (values (v_m0), (v_m1)) as m(id)
+     where a.game_id = v_g;
+
+  insert into public.games (team_id, starts_at, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, created_by)
+    values (current_setting('t.team')::uuid, '2026-12-21 19:00+09', 'futsal', 'quarter', 5, 2, 15, 120, 15, 'eeeeeeee-0000-0000-0000-000000000001')
+    returning id into v_n;
+  insert into public.sides (game_id, label) values (v_n, 'A') returning id into v_na;
+  insert into public.sides (game_id, label) values (v_n, 'B') returning id into v_nb;
+  insert into public.matches (game_id, order_index, home_side_id, away_side_id) values (v_n, 0, v_na, v_nb);
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot)
+    values (v_n, current_setting('t.team')::uuid, '전1', '전1'), (v_n, current_setting('t.team')::uuid, '전2', '전2');
+
+  perform set_config('t.sg', v_g::text, true);
+  perform set_config('t.sn', v_n::text, true);
+  perform set_config('t.sm0', v_m0::text, true);
+  -- 현재 설정 그대로인 p_fields
+  perform set_config('t.sf', jsonb_build_object(
+    'starts_at', '2026-12-20T19:00:00+09:00', 'venue', '상암', 'sport', 'futsal', 'period_mode', 'quarter',
+    'format', 5, 'team_count', 2, 'qmin', 15, 'rental', 120, 'brk', 15
+  )::text, true);
+  perform set_config('t.snf', jsonb_build_object(
+    'starts_at', '2026-12-21T19:00:00+09:00', 'venue', null, 'sport', 'futsal', 'period_mode', 'quarter',
+    'format', 5, 'team_count', 2, 'qmin', 15, 'rental', 120, 'brk', 15
+  )::text, true);
+  -- 5대5 → 4대4 배치: 쿼터마다 팀별 side_order 4(설5·설10)를 벤치로. 쿼터 순서대로
+  perform set_config('t.s4', (
+    select jsonb_agg(jsonb_build_object('match_id', m.id, 'slots', (
+      select jsonb_agg(jsonb_build_object(
+        'attendee_id', a.id,
+        'role', case when a.side_order = 4 then 'bench' else 'field' end,
+        'pos', case when a.side_order = 4 then null else 'DF' end,
+        'x', case when a.side_order = 4 then 0 else 40 end,
+        'd', case when a.side_order = 4 then 0 else 0.4 end
+      ) order by a.name_snapshot)
+      from public.attendees a where a.game_id = v_g
+    )) order by m.order_index)
+    from public.matches m where m.game_id = v_g
+  )::text, true);
+end $$;
+
+set local role authenticated;
+set local request.jwt.claims = '{"role":"authenticated"}';
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb, null) $$,
+  'P0001', 'not_authenticated', '로그인 없이 update_game_settings → not_authenticated'
+);
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000003","role":"authenticated"}';
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb, null) $$,
+  'P0001', 'not_member', 'outsider: update_game_settings → not_member'
+);
+
+set local request.jwt.claims = '{"sub":"eeeeeeee-0000-0000-0000-000000000002","role":"authenticated"}';
+select throws_ok(
+  $$ select public.update_game_settings('00000000-0000-0000-0000-000000000000'::uuid, current_setting('t.sf')::jsonb, null) $$,
+  'P0001', 'not_found', '없는 경기 → not_found'
+);
+
+-- 추첨 뒤 종목·팀 수 변경
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid,
+       current_setting('t.sf')::jsonb || '{"sport":"soccer","format":11}', null) $$,
+  'P0001', 'already_drawn', '추첨 뒤 종목 변경 → already_drawn'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid,
+       current_setting('t.sf')::jsonb || '{"team_count":3,"pairs":[["A","B"],["B","C"],["A","C"]]}', null) $$,
+  'P0001', 'already_drawn', '추첨 뒤 팀 수 변경 → already_drawn'
+);
+
+-- 값 검증
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, '[]'::jsonb, null) $$,
+  'P0001', 'invalid_settings', 'p_fields가 객체가 아님 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb - 'qmin', null) $$,
+  'P0001', 'invalid_settings', '필드 누락 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":9}', null) $$,
+  'P0001', 'invalid_settings', '풋살에 9대9 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"period_mode":"half"}', null) $$,
+  'P0001', 'invalid_settings', '풋살 전후반 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"qmin":3}', null) $$,
+  'P0001', 'invalid_settings', '쿼터 길이 범위 밖 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"rental":"abc"}', null) $$,
+  'P0001', 'invalid_settings', '숫자가 아닌 대관 시간 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"starts_at":"not-a-date"}', null) $$,
+  'P0001', 'invalid_settings', '날짜 형식 오류 → invalid_settings'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid,
+       current_setting('t.sf')::jsonb || jsonb_build_object('venue', repeat('가', 61)), null) $$,
+  'P0001', 'invalid_settings', '61자 장소 → invalid_settings'
+);
+
+-- 추첨 뒤 경기 인원 변경: p_slots 검증
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}', null) $$,
+  'P0001', 'invalid_slot', '추첨 뒤 인원 변경인데 p_slots 없음 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       current_setting('t.s4')::jsonb - 1) $$,
+  'P0001', 'invalid_slot', 'p_slots에 쿼터 하나가 빠짐 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       jsonb_set(current_setting('t.s4')::jsonb, '{1,match_id}', to_jsonb(current_setting('t.sm0')))) $$,
+  'P0001', 'invalid_slot', 'p_slots에 같은 쿼터 두 번 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       jsonb_set(current_setting('t.s4')::jsonb, '{1,match_id}', to_jsonb(current_setting('t.hm')))) $$,
+  'P0001', 'invalid_slot', 'p_slots에 다른 경기 쿼터 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       jsonb_set(current_setting('t.s4')::jsonb, '{1,match_id}', '"not-a-uuid"')) $$,
+  'P0001', 'invalid_slot', 'p_slots의 match_id가 uuid가 아님 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       jsonb_set(current_setting('t.s4')::jsonb, '{0,slots,0,attendee_id}', to_jsonb(current_setting('t.ha')))) $$,
+  'P0001', 'invalid_slot', 'p_slots에 다른 경기 참석자 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       jsonb_set(current_setting('t.s4')::jsonb, '{0,slots}', (current_setting('t.s4')::jsonb #> '{0,slots}') - 0)) $$,
+  'P0001', 'invalid_slot', 'p_slots 한 쿼터에서 선수 한 명이 빠짐 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       jsonb_set(current_setting('t.s4')::jsonb, '{0,slots,1,role}', '"field"')) $$,
+  'P0001', 'invalid_slot', '새 인원(4)보다 필드 선수가 많음 → invalid_slot'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb, current_setting('t.s4')::jsonb) $$,
+  'P0001', 'invalid_slot', '인원을 바꾸지 않는데 p_slots를 보냄 → invalid_slot'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.sg')::uuid)
+  + (select count(*)::int from public.placements p join public.matches m on m.id = p.match_id
+      where m.game_id = current_setting('t.sg')::uuid and p.role = 'bench'),
+  0, '실패한 update_game_settings는 아무것도 바꾸지 않는다'
+);
+
+-- 시간 변경: 쿼터를 지우지도 더하지도 않는다(스펙 §9.4)
+select lives_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid,
+       current_setting('t.sf')::jsonb || '{"qmin":40,"rental":60,"brk":0,"venue":" 난지 ","starts_at":"2026-12-27T20:30:00+09:00"}', null) $$,
+  'member: 시간·장소·날짜 변경 성공'
+);
+select results_eq(
+  $$ select quarter_minutes, rental_minutes, break_minutes, venue, starts_at, format, draft_rev
+       from public.games where id = current_setting('t.sg')::uuid $$,
+  $$ values (40, 60, 0, '난지'::text, '2026-12-27 20:30+09'::timestamptz, 5, 1) $$,
+  '시간·장소·날짜가 저장되고 draft_rev + 1'
+);
+select is(
+  (select count(*)::int from public.matches where game_id = current_setting('t.sg')::uuid),
+  2, '시간을 줄여도 쿼터 수(2)는 그대로'
+);
+select is(
+  (select count(*)::int from public.placements p join public.matches m on m.id = p.match_id
+    where m.game_id = current_setting('t.sg')::uuid and p.role = 'field'),
+  20, '시간 변경은 배치를 바꾸지 않는다'
+);
+
+-- 추첨 뒤 경기 인원 변경 5 → 4
+select lives_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, current_setting('t.sf')::jsonb || '{"format":4}',
+       current_setting('t.s4')::jsonb) $$,
+  'member: 추첨 뒤 인원 변경(5→4) 성공'
+);
+select results_eq(
+  $$ select m.order_index, s.label, count(*) filter (where p.role = 'field')::int, count(*) filter (where p.role = 'bench')::int
+       from public.placements p join public.matches m on m.id = p.match_id join public.sides s on s.id = p.side_id
+      where m.game_id = current_setting('t.sg')::uuid
+      group by m.order_index, s.label order by m.order_index, s.label $$,
+  $$ values (0, 'A'::text, 4, 1), (0, 'B', 4, 1), (1, 'A', 4, 1), (1, 'B', 4, 1) $$,
+  '인원 변경: 쿼터·팀마다 필드 4 + 벤치 1'
+);
+select results_eq(
+  $$ select format, (select count(*)::int from public.attendees where game_id = current_setting('t.sg')::uuid and side_id is not null)
+       from public.games where id = current_setting('t.sg')::uuid $$,
+  $$ values (4, 10) $$,
+  '인원 변경: format 4, 팀 배정(10명)은 그대로'
+);
+
+-- 추첨 전: 팀 수 변경은 sides·matches를 새로 만든다
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid, current_setting('t.snf')::jsonb || '{"team_count":3}', null) $$,
+  'P0001', 'invalid_pairs', '팀 수 변경에 pairs 없음 → invalid_pairs'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid,
+       current_setting('t.snf')::jsonb || '{"team_count":3,"pairs":[["A","D"]]}', null) $$,
+  'P0001', 'invalid_pairs', '없는 팀 라벨(D) → invalid_pairs'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid,
+       current_setting('t.snf')::jsonb || '{"pairs":[["A","B"]]}', null) $$,
+  'P0001', 'invalid_pairs', '팀 수를 바꾸지 않는데 pairs를 보냄 → invalid_pairs'
+);
+select lives_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid,
+       current_setting('t.snf')::jsonb || '{"team_count":3,"pairs":[["A","B"],["B","C"],["A","C"]]}', null) $$,
+  'member: 추첨 전 팀 수 변경(2→3) 성공'
+);
+select results_eq(
+  $$ select m.order_index, h.label, a.label from public.matches m
+       join public.sides h on h.id = m.home_side_id join public.sides a on a.id = m.away_side_id
+      where m.game_id = current_setting('t.sn')::uuid order by m.order_index $$,
+  $$ values (0, 'A'::text, 'B'::text), (1, 'B', 'C'), (2, 'A', 'C') $$,
+  '팀 수 변경: sides A·B·C와 pairs대로 새 쿼터'
+);
+select is(
+  (select count(*)::int from public.attendees where game_id = current_setting('t.sn')::uuid),
+  2, '팀 수 변경: 참석자는 그대로'
+);
+
+-- 추첨 전: 종목 변경. 포맷이 새 종목에 맞아야 한다
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid,
+       current_setting('t.snf')::jsonb || '{"team_count":3,"sport":"soccer"}', null) $$,
+  'P0001', 'invalid_settings', '축구로 바꾸며 5대5 유지 → invalid_settings'
+);
+select lives_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid,
+       current_setting('t.snf')::jsonb || '{"team_count":2,"sport":"soccer","format":11,"pairs":[["A","B"],["A","B"]]}', null) $$,
+  'member: 추첨 전 종목·팀 수 변경(축구 11대11 · 2팀) 성공'
+);
+-- 전후반 전환은 쿼터 이름만 바꾼다
+select lives_ok(
+  $$ select public.update_game_settings(current_setting('t.sn')::uuid,
+       current_setting('t.snf')::jsonb || '{"sport":"soccer","format":11,"period_mode":"half","qmin":40}', null) $$,
+  'member: 전후반으로 전환 성공'
+);
+select results_eq(
+  $$ select g.sport, g.format, g.team_count, g.period_mode, g.quarter_minutes,
+            (select count(*)::int from public.matches m where m.game_id = g.id),
+            (select count(*)::int from public.sides s where s.game_id = g.id)
+       from public.games g where g.id = current_setting('t.sn')::uuid $$,
+  $$ values ('soccer'::text, 11, 2, 'half'::text, 40, 2, 2) $$,
+  '전후반 전환: 쿼터 수(2)·팀(2)은 그대로'
+);
+reset role;
+
 -- ───────── anon ─────────
 set local role anon;
 set local request.jwt.claims = '{"role":"anon"}';
@@ -880,6 +1156,10 @@ select throws_ok(
 select throws_ok(
   $$ select public.add_match(current_setting('t.lg')::uuid, 'A', 'B', '[]'::jsonb) $$,
   '42501', null, 'anon: add_match 실행 불가'
+);
+select throws_ok(
+  $$ select public.update_game_settings(current_setting('t.sg')::uuid, '{}'::jsonb, null) $$,
+  '42501', null, 'anon: update_game_settings 실행 불가'
 );
 
 select * from finish();

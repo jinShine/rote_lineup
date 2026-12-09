@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Header } from "@/components/ui/Header";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { SettingsLink } from "@/components/game/SettingsLink";
 import { AttendancePicker, type AttendPlayer, type AttendeeRow } from "@/components/game/AttendancePicker";
 import { getMembership } from "@/lib/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -101,7 +102,16 @@ async function Attend({ params }: { params: Params }) {
 
   return (
     <>
-      <Header title="참석자" backHref={`/t/${teamId}`} right={formatGameDateShort(game.starts_at)} />
+      <Header
+        title="참석자"
+        backHref={`/t/${teamId}`}
+        right={
+          <>
+            {formatGameDateShort(game.starts_at)}
+            <SettingsLink href={`/t/${teamId}/g/${gameId}/settings`} />
+          </>
+        }
+      />
       <AttendancePicker
         teamId={teamId}
         gameId={gameId}

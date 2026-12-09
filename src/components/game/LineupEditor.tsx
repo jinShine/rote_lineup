@@ -10,6 +10,7 @@ import { PlayerActionSheet, type SheetPlayer } from "@/components/game/PlayerAct
 import { PublishBar } from "@/components/game/PublishBar";
 import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
 import { SaveBadge, type SaveState } from "@/components/game/SaveBadge";
+import { SettingsLink } from "@/components/game/SettingsLink";
 import { addMatch, copyPrevious, saveSlots } from "@/features/games/actions";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
 import { periodLabel } from "@/lib/game/periods";
@@ -31,6 +32,7 @@ type Props = {
   publishedRev: number;
   everPublished: boolean;
   backHref: string;
+  settingsHref: string;
 };
 
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
@@ -47,7 +49,7 @@ function merge(list: Slot[], rows: Slot[]): Slot[] {
 }
 
 export function LineupEditor(props: Props) {
-  const { gameId, sport, periodMode, format, minutes, attendees, publishedRev, everPublished, backHref } = props;
+  const { gameId, sport, periodMode, format, minutes, attendees, publishedRev, everPublished, backHref, settingsHref } = props;
   const toast = useToast();
 
   const [matches, setMatches] = useState(props.matches);
@@ -183,7 +185,16 @@ export function LineupEditor(props: Props) {
 
   return (
     <>
-      <Header title="라인업" backHref={backHref} right={<SaveBadge state={save} onRetry={retry} />} />
+      <Header
+        title="라인업"
+        backHref={backHref}
+        right={
+          <>
+            <SaveBadge state={save} onRetry={retry} />
+            <SettingsLink href={settingsHref} />
+          </>
+        }
+      />
       <div className="flex-1 px-[18px] pb-[150px]">
         <QuarterBar
           matches={matches}

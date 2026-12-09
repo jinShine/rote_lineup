@@ -3,11 +3,17 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const createGame = vi.fn();
+const updateGameSettings = vi.fn();
 const push = vi.fn();
-vi.mock("@/features/games/actions", () => ({ createGame: (...a: unknown[]) => createGame(...a) }));
+const toast = vi.fn();
+vi.mock("@/features/games/actions", () => ({
+  createGame: (...a: unknown[]) => createGame(...a),
+  updateGameSettings: (...a: unknown[]) => updateGameSettings(...a),
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
 
-import { GameSetupForm } from "@/components/game/GameSetupForm";
+import { GameSetupForm, type GameSetupEdit } from "@/components/game/GameSetupForm";
 
 function setup(sport: "futsal" | "soccer" = "futsal") {
   render(<GameSetupForm teamId="t1" defaultSport={sport} defaultVenue="상암" defaultDate="2026-12-16" defaultTime="19:00" />);
@@ -93,6 +99,124 @@ describe("GameSetupForm", () => {
     const user = setup();
     await user.click(screen.getByRole("button", { name: "참석자 고르기" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("모임 멤버만");
+    expect(push).not.toHaveBeenCalled();
+  });
+});
+
+// 수정 모드: 경기 설정 화면
+const EDIT: GameSetupEdit = {
+  gameId: "g1",
+  format: 7,
+  teamCount: 2,
+  periodMode: "quarter",
+  qmin: 15,
+  rental: 120,
+  brk: 15,
+  drawn: true,
+  pairs: [
+    ["A", "B"],
+    ["A", "B"],
+  ],
+  returnHref: "/t/t1/g/g1/lineup",
+};
+
+function setupEdit(edit: Partial<GameSetupEdit> = {}, sport: "futsal" | "soccer" = "futsal") {
+  render(
+    <GameSetupForm
+      teamId="t1"
+      defaultSport={sport}
+      defaultVenue="상암"
+      defaultDate="2026-12-20"
+      defaultTime="20:30"
+      edit={{ ...EDIT, ...edit }}
+    />,
+  );
+  return userEvent.setup();
+}
+
+describe("GameSetupForm 수정 모드", () => {
+  it("저장된 값으로 시작하고 CTA는 '저장'이다", () => {
+    setupEdit();
+    expect(pressed("7대7")).toBe("true");
+    expect(screen.getByLabelText("날짜")).toHaveValue("2026-12-20");
+    expect(screen.getByLabelText("시간")).toHaveValue("20:30");
+    expect(screen.getByRole("button", { name: "저장" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "참석자 고르기" })).not.toBeInTheDocument();
+  });
+
+  it("추첨 뒤에는 종목·팀 수가 비활성이고 안내가 보인다", () => {
+    setupEdit();
+    expect(screen.getByRole("button", { name: "축구" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "풋살" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "2팀" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^3팀/ })).toBeDisabled();
+    expect(screen.getByText("종목과 팀 수는 다시 추첨하면 바꿀 수 있어요")).toBeInTheDocument();
+    // 경기 인원은 바꿀 수 있다
+    expect(screen.getByRole("button", { name: "5대5" })).toBeEnabled();
+  });
+
+  it("추첨 전에는 종목·팀 수를 바꿀 수 있고 안내가 없다", () => {
+    setupEdit({ drawn: false });
+    expect(screen.getByRole("button", { name: "축구" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^3팀/ })).toBeEnabled();
+    expect(screen.queryByText("종목과 팀 수는 다시 추첨하면 바꿀 수 있어요")).not.toBeInTheDocument();
+  });
+
+  it("추천 상자는 '지금 N쿼터 · 추천 M쿼터'이고 시간을 바꿔도 지금 쿼터 수는 그대로다", async () => {
+    const user = setupEdit();
+    expect(screen.getByText("지금 2쿼터 · 추천 6쿼터")).toBeInTheDocument();
+    expect(screen.getByText("실제 쓸 수 있는 시간 105분 중 30분 사용")).toBeInTheDocument();
+    for (let i = 0; i < 3; i++) await user.click(screen.getByRole("button", { name: "대관 시간 줄이기" }));
+    expect(screen.getByText("지금 2쿼터 · 추천 5쿼터")).toBeInTheDocument();
+  });
+
+  it("쓸 수 있는 시간보다 길면 경고만 하고 쿼터를 지우지 않는다", async () => {
+    const user = setupEdit({ rental: 40 });
+    expect(screen.getByText("지금 2쿼터 · 추천 1쿼터")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "휴식·정리 늘리기" }));
+    expect(screen.getByText("⚠ 쓸 수 있는 시간보다 10분 길어요")).toBeInTheDocument();
+  });
+
+  it("팀별 출전은 지금 쿼터 대진으로 센다", () => {
+    setupEdit({ teamCount: 3, pairs: [["A", "B"], ["B", "C"], ["A", "C"], ["A", "B"]] });
+    expect(within(screen.getByRole("img", { name: "A팀" }).parentElement!).getByText("3번")).toBeInTheDocument();
+    expect(within(screen.getByRole("img", { name: "C팀" }).parentElement!).getByText("2번")).toBeInTheDocument();
+  });
+
+  it("전후반이면 하프로 센다", () => {
+    setupEdit({ periodMode: "half", format: 11, qmin: 40, rental: 120 }, "soccer");
+    expect(screen.getByText("지금 2하프 · 추천 2하프")).toBeInTheDocument();
+  });
+
+  it("저장하면 updateGameSettings를 부르고 토스트 후 돌아간다", async () => {
+    push.mockClear();
+    createGame.mockClear();
+    updateGameSettings.mockResolvedValue({ ok: true, data: undefined });
+    const user = setupEdit();
+    await user.click(screen.getByRole("button", { name: "5대5" }));
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(updateGameSettings).toHaveBeenCalledWith("g1", {
+      startsAt: "2026-12-20T20:30:00+09:00",
+      venue: "상암",
+      sport: "futsal",
+      periodMode: "quarter",
+      format: 5,
+      teamCount: 2,
+      qmin: 15,
+      rental: 120,
+      brk: 15,
+    });
+    expect(createGame).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledWith("설정을 저장했어요");
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup");
+  });
+
+  it("already_drawn이면 안내하고 이동하지 않는다", async () => {
+    push.mockClear();
+    updateGameSettings.mockResolvedValue({ ok: false, reason: "already_drawn" });
+    const user = setupEdit({ drawn: false });
+    await user.click(screen.getByRole("button", { name: "저장" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("추첨 뒤에는 종목과 팀 수를 바꿀 수 없어요");
     expect(push).not.toHaveBeenCalled();
   });
 });

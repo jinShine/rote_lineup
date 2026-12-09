@@ -14,7 +14,7 @@ export function Header({ title, backHref, right }: { title: string; backHref?: s
         </Link>
       )}
       <h1 className="m-0 flex-1 text-base font-extrabold tracking-tight">{title}</h1>
-      {right && <div className="text-xs text-sub">{right}</div>}
+      {right && <div className="flex items-center gap-2 text-xs text-sub">{right}</div>}
     </header>
   );
 }

@@ -4,11 +4,29 @@ import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { TeamBadge } from "@/components/ui/TeamBadge";
-import { createGame } from "@/features/games/actions";
+import { useToast } from "@/components/ui/Toast";
+import { createGame, updateGameSettings } from "@/features/games/actions";
 import { canUseHalf, DEFAULT_FORMAT, FORMATS, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
 import { pairingAt, playCounts, recommendPeriods, TIME_DEFAULTS, TIME_RANGE, TIME_STEP } from "@/lib/game/periods";
 import { toSeoulIso } from "@/lib/game/datetime";
 import type { TeamLabel } from "@/lib/teamColors";
+
+// 수정 모드(경기 설정 화면)에서 넘기는 저장된 값. 종목·장소·날짜·시간은 default* 로 넘긴다
+export type GameSetupEdit = {
+  gameId: string;
+  format: number;
+  teamCount: TeamCount;
+  periodMode: PeriodMode;
+  qmin: number;
+  rental: number;
+  brk: number;
+  // 추첨이 끝났으면 종목·팀 수를 바꿀 수 없다
+  drawn: boolean;
+  // 지금 쿼터 대진(order_index 순)
+  pairs: [TeamLabel, TeamLabel][];
+  // 저장 뒤 돌아갈 곳(추첨 뒤면 라인업, 아니면 참석자)
+  returnHref: string;
+};
 
 type Props = {
   teamId: string;
@@ -17,12 +35,16 @@ type Props = {
   // 서버가 정한 기본 날짜(YYYY-MM-DD, 서울 기준 7일 뒤)와 시간
   defaultDate: string;
   defaultTime: string;
+  edit?: GameSetupEdit;
 };
 
 const ERRORS: Record<string, string> = {
   not_member: "모임 멤버만 경기를 만들 수 있어요.",
   not_authenticated: "로그인이 필요해요. 다시 로그인해주세요.",
   invalid_input: "입력한 내용을 확인해주세요.",
+  invalid_settings: "입력한 내용을 확인해주세요.",
+  already_drawn: "추첨 뒤에는 종목과 팀 수를 바꿀 수 없어요.",
+  not_found: "경기를 찾을 수 없어요.",
 };
 
 const qminDefault = (mode: PeriodMode, sport: Sport) => (mode === "half" ? TIME_DEFAULTS.half.soccer : TIME_DEFAULTS.quarter[sport]);
@@ -35,10 +57,12 @@ function Seg<T extends string | number>({
   options,
   value,
   onChange,
+  disabled,
 }: {
   options: { value: T; label: string; disabled?: boolean }[];
   value: T;
   onChange: (v: T) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex gap-1 rounded-[14px] border border-line bg-card p-1">
@@ -47,7 +71,7 @@ function Seg<T extends string | number>({
           key={o.value}
           type="button"
           aria-pressed={value === o.value}
-          disabled={o.disabled}
+          disabled={disabled || o.disabled}
           onClick={() => onChange(o.value)}
           className={`h-11 flex-1 rounded-[10px] text-sm font-bold disabled:opacity-40 ${
             value === o.value ? "bg-card2 text-text shadow-[inset_0_0_0_1px_var(--color-lime)]" : "text-sub"
@@ -94,18 +118,19 @@ function Stepper({
   );
 }
 
-export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate, defaultTime }: Props) {
+export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate, defaultTime, edit }: Props) {
   const router = useRouter();
+  const toast = useToast();
   const [date, setDate] = useState(defaultDate);
   const [time, setTime] = useState(defaultTime);
   const [venue, setVenue] = useState(defaultVenue);
   const [sport, setSport] = useState<Sport>(defaultSport);
-  const [format, setFormat] = useState(DEFAULT_FORMAT[defaultSport]);
-  const [teamCount, setTeamCount] = useState<TeamCount>(2);
-  const [periodMode, setPeriodMode] = useState<PeriodMode>("quarter");
-  const [qmin, setQmin] = useState<number>(TIME_DEFAULTS.quarter[defaultSport]);
-  const [rental, setRental] = useState<number>(TIME_DEFAULTS.rental);
-  const [brk, setBrk] = useState<number>(TIME_DEFAULTS.brk);
+  const [format, setFormat] = useState(edit?.format ?? DEFAULT_FORMAT[defaultSport]);
+  const [teamCount, setTeamCount] = useState<TeamCount>(edit?.teamCount ?? 2);
+  const [periodMode, setPeriodMode] = useState<PeriodMode>(edit?.periodMode ?? "quarter");
+  const [qmin, setQmin] = useState<number>(edit?.qmin ?? TIME_DEFAULTS.quarter[defaultSport]);
+  const [rental, setRental] = useState<number>(edit?.rental ?? TIME_DEFAULTS.rental);
+  const [brk, setBrk] = useState<number>(edit?.brk ?? TIME_DEFAULTS.brk);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -130,12 +155,17 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
 
   const half = canUseHalf(sport, teamCount);
   const reco = recommendPeriods({ teamCount, periodMode, qmin, rental, brk });
-  const pairs = Array.from({ length: reco.n }, (_, i) => pairingAt(teamCount, i));
+  // 수정 모드에서는 지금 쿼터를 그대로 둔다(스펙 §9.4). 추첨 전 팀 수를 바꾸면 저장 시 추천 대진으로 새로 만든다
+  const keepCurrent = edit !== undefined && teamCount === edit.teamCount;
+  const pairs = keepCurrent ? edit.pairs : Array.from({ length: reco.n }, (_, i) => pairingAt(teamCount, i));
   const counts = playCounts(pairs);
   const labels: TeamLabel[] = teamCount === 3 ? ["A", "B", "C"] : ["A", "B"];
   const unit = periodMode === "half" ? "하프" : "쿼터";
-  const recoTitle =
-    periodMode === "half"
+  const used = pairs.length * qmin;
+  // 수정 모드는 진행 방식과 상관없이 "지금 N{단위} · 추천 M{단위}" 한 가지 규칙으로 보여준다
+  const recoTitle = edit
+    ? `지금 ${pairs.length}${unit} · 추천 ${reco.n}${unit}`
+    : periodMode === "half"
       ? reco.n === 2
         ? `전반 · 후반 ${qmin}분씩`
         : `${qmin}분 한 번`
@@ -148,17 +178,19 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
     }
     setPending(true);
     setError(null);
-    const res = await createGame(teamId, {
-      startsAt: toSeoulIso(date, time),
-      venue,
-      sport,
-      periodMode,
-      format,
-      teamCount,
-      qmin,
-      rental,
-      brk,
-    });
+    const input = { startsAt: toSeoulIso(date, time), venue, sport, periodMode, format, teamCount, qmin, rental, brk };
+    if (edit) {
+      const res = await updateGameSettings(edit.gameId, input);
+      if (res.ok) {
+        toast("설정을 저장했어요");
+        router.push(edit.returnHref);
+        return;
+      }
+      setPending(false);
+      setError(ERRORS[res.reason] ?? "저장하지 못했어요. 잠시 후 다시 시도해주세요.");
+      return;
+    }
+    const res = await createGame(teamId, input);
     if (res.ok) {
       router.push(`/t/${teamId}/g/${res.data.gameId}/attend`);
       return;
@@ -166,6 +198,8 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
     setPending(false);
     setError(ERRORS[res.reason] ?? "경기를 만들지 못했어요. 잠시 후 다시 시도해주세요.");
   }
+
+  const locked = edit?.drawn ?? false;
 
   const input =
     "min-h-[46px] w-full rounded-[14px] border border-line bg-card px-3.5 py-3 text-base text-text outline-none [color-scheme:dark]";
@@ -192,6 +226,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
         <Seg
           value={sport}
           onChange={changeSport}
+          disabled={locked}
           options={[
             { value: "futsal", label: "풋살" },
             { value: "soccer", label: "축구" },
@@ -205,11 +240,13 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
         <Seg
           value={teamCount}
           onChange={changeTeamCount}
+          disabled={locked}
           options={[
             { value: 2 as TeamCount, label: "2팀" },
             { value: 3 as TeamCount, label: "3팀 · 한 팀 휴식" },
           ]}
         />
+        {locked && <p className="mt-1.5 text-xs text-sub">종목과 팀 수는 다시 추첨하면 바꿀 수 있어요</p>}
 
         {sport === "soccer" && (
           <>
@@ -237,8 +274,11 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
           <div className="text-[11px] font-extrabold tracking-[0.4px] text-lime">추천</div>
           <div className="mb-0.5 mt-1 text-xl font-extrabold">{recoTitle}</div>
           <div className="text-[13px] text-sub">
-            실제 쓸 수 있는 시간 {reco.avail}분 중 {reco.n * qmin}분 사용
+            실제 쓸 수 있는 시간 {reco.avail}분 중 {edit ? used : reco.n * qmin}분 사용
           </div>
+          {edit && used > reco.avail && (
+            <div className="mt-1.5 text-xs font-bold text-warn">⚠ 쓸 수 있는 시간보다 {used - reco.avail}분 길어요</div>
+          )}
           <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[13px]">
             <span>팀별 출전</span>
             {labels.map((k) => (
@@ -262,7 +302,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5">
         <Button variant="primary" disabled={pending} onClick={submit}>
-          참석자 고르기
+          {edit ? "저장" : "참석자 고르기"}
         </Button>
       </div>
     </>

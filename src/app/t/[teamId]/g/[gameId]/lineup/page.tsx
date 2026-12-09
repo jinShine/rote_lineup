@@ -91,7 +91,9 @@ async function Lineup({ params }: { params: Params }) {
   }
 
   return (
+    // 라우트는 Activity로 보존돼 useState가 남는다. 경기 설정에서 인원을 바꾸면 배치가 새로 계산되므로 편집기를 새로 만든다
     <LineupEditor
+      key={game.format}
       gameId={gameId}
       sport={game.sport as Sport}
       periodMode={game.period_mode as PeriodMode}
@@ -104,6 +106,7 @@ async function Lineup({ params }: { params: Params }) {
       publishedRev={game.published_rev}
       everPublished={game.published_at !== null}
       backHref={drawHref}
+      settingsHref={`/t/${teamId}/g/${gameId}/settings`}
     />
   );
 }
