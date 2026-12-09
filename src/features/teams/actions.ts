@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { rpcReason, type ActionResult } from "@/lib/action-result";
 import { NAME_MAX, UUID_RE, normalizeName } from "@/lib/validate";
 
 // 오류 시 입력값을 돌려줘서 폼이 초기화돼도 값이 유지되게 한다
@@ -42,16 +43,10 @@ export async function createTeam(_prev: CreateTeamState, formData: FormData): Pr
 
 // ───────────────────────── 가입 멤버 관리 · 운영자 전용 ─────────────────────────
 
-export type MemberActionResult =
-  | { ok: true }
-  | { ok: false; reason: "forbidden" | "last_owner" | "player_taken" | "failed" };
-
-// RPC 오류 문구를 화면용 사유로 바꾼다
-function memberReason(message: string): Extract<MemberActionResult, { ok: false }>["reason"] {
-  if (message.includes("not_owner")) return "forbidden";
-  if (message.includes("last_owner")) return "last_owner";
-  if (message.includes("player_taken")) return "player_taken";
-  return "failed";
+// RPC 오류를 화면용 사유로 바꾼다. not_owner는 forbidden으로 합친다
+function memberFail(error: { code?: string; message: string }): ActionResult {
+  const reason = rpcReason(error);
+  return { ok: false, reason: reason === "not_owner" ? "forbidden" : reason };
 }
 
 // 초대 링크 재발급: 옛 링크는 즉시 만료된다
@@ -61,34 +56,42 @@ export async function regenerateInvite(
   if (!UUID_RE.test(teamId)) return { ok: false, reason: "failed" };
   const supabase = await createServerSupabase();
   const { data, error } = await supabase.rpc("regenerate_invite", { p_team: teamId });
-  if (error || !data) return { ok: false, reason: error && memberReason(error.message) === "forbidden" ? "forbidden" : "failed" };
+  if (error || !data) return { ok: false, reason: error && rpcReason(error) === "not_owner" ? "forbidden" : "failed" };
   return { ok: true, token: data };
 }
 
 // 멤버 내보내기: 계정을 지우고 이 모임에 다시 들어오지 못하게 막는다
-export async function kickMember(teamId: string, userId: string): Promise<MemberActionResult> {
+export async function kickMember(teamId: string, userId: string): Promise<ActionResult> {
   if (!UUID_RE.test(teamId) || !UUID_RE.test(userId)) return { ok: false, reason: "failed" };
   const supabase = await createServerSupabase();
   const { error } = await supabase.rpc("kick_member", { p_team: teamId, p_user: userId });
-  return error ? { ok: false, reason: memberReason(error.message) } : { ok: true };
+  return error ? memberFail(error) : { ok: true, data: undefined };
+}
+
+// 내보내기 되돌리기: 차단만 풀고, 다시 들어오려면 초대 링크로 가입해야 한다
+export async function unbanMember(teamId: string, userId: string): Promise<ActionResult> {
+  if (!UUID_RE.test(teamId) || !UUID_RE.test(userId)) return { ok: false, reason: "failed" };
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.rpc("unban_member", { p_team: teamId, p_user: userId });
+  return error ? memberFail(error) : { ok: true, data: undefined };
 }
 
 // 계정-선수 연결 수정. playerId가 null이면 연결을 끊는다
-export async function relinkMember(teamId: string, userId: string, playerId: string | null): Promise<MemberActionResult> {
+export async function relinkMember(teamId: string, userId: string, playerId: string | null): Promise<ActionResult> {
   if (!UUID_RE.test(teamId) || !UUID_RE.test(userId) || (playerId !== null && !UUID_RE.test(playerId))) {
     return { ok: false, reason: "failed" };
   }
   const supabase = await createServerSupabase();
   const { error } = await supabase.rpc("relink_member", { p_team: teamId, p_user: userId, p_player: playerId });
-  return error ? { ok: false, reason: memberReason(error.message) } : { ok: true };
+  return error ? memberFail(error) : { ok: true, data: undefined };
 }
 
 // 운영자 지정·해제. 마지막 운영자는 내릴 수 없다
-export async function setMemberRole(teamId: string, userId: string, role: "owner" | "member"): Promise<MemberActionResult> {
+export async function setMemberRole(teamId: string, userId: string, role: "owner" | "member"): Promise<ActionResult> {
   if (!UUID_RE.test(teamId) || !UUID_RE.test(userId) || (role !== "owner" && role !== "member")) {
     return { ok: false, reason: "failed" };
   }
   const supabase = await createServerSupabase();
   const { error } = await supabase.rpc("set_member_role", { p_team: teamId, p_user: userId, p_role: role });
-  return error ? { ok: false, reason: memberReason(error.message) } : { ok: true };
+  return error ? memberFail(error) : { ok: true, data: undefined };
 }

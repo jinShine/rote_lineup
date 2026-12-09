@@ -6,7 +6,7 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
-import { archivePlayer, clearPersonalData, updatePlayer, updatePrivate } from "@/features/roster/actions";
+import { archivePlayer, clearPersonalData, savePlayer } from "@/features/roster/actions";
 import { POSITIONS } from "@/features/roster/positions";
 import { uploadPhoto } from "@/features/roster/uploadPhoto";
 import type { RosterPlayer } from "./RosterManager";
@@ -61,11 +61,14 @@ export function PlayerEditSheet({
   sport,
   isOwner,
   onClose,
+  onPendingChange,
 }: {
   player: RosterPlayer;
   sport: "futsal" | "soccer";
   isOwner: boolean;
   onClose: () => void;
+  // 저장 중인지 목록에 알린다(저장 중에는 목록 행 버튼을 막는다)
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -81,6 +84,12 @@ export function PlayerEditSheet({
   const photoUrl = preview && preview.base === player.photoUrl ? preview.url : player.photoUrl;
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 시트가 닫히면(저장 성공 후 포함) 저장 중 표시를 풀어준다
+  useEffect(() => {
+    onPendingChange?.(pending);
+    return () => onPendingChange?.(false);
+  }, [pending, onPendingChange]);
 
   // 미리보기 object URL은 바뀌거나 시트가 닫힐 때 해제한다
   useEffect(() => {
@@ -107,23 +116,23 @@ export function PlayerEditSheet({
 
   const save = () =>
     run(async () => {
-      const result = await updatePlayer(player.id, { displayName: name, mainPos, subPos });
+      // 선수 정보와 운영 정보를 한 번에 저장한다(멤버는 운영 정보를 보내지 않는다)
+      const result = await savePlayer(
+        player.id,
+        { displayName: name, mainPos, subPos },
+        isOwner ? { memo, phone } : null,
+      );
       if (!result.ok) {
         setError(
           result.reason === "duplicate"
             ? "이미 같은 이름이 있어요. 구분할 이름을 붙여주세요."
             : result.reason === "invalid"
               ? "이름은 1~30자로 입력해주세요."
-              : "저장하지 못했어요. 잠시 후 다시 시도해주세요.",
+              : result.reason === "not_owner"
+                ? "운영자만 할 수 있어요."
+                : "저장하지 못했어요. 잠시 후 다시 시도해주세요.",
         );
         return false;
-      }
-      if (isOwner) {
-        const priv = await updatePrivate(player.id, { memo, phone });
-        if (!priv.ok) {
-          setError(ownerError(priv.reason));
-          return false;
-        }
       }
     }, "저장했어요");
 

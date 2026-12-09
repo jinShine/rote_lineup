@@ -8,7 +8,8 @@ import { Chip } from "@/components/ui/Chip";
 import { Sheet } from "@/components/ui/Sheet";
 import { LinkShareSheet } from "@/components/share/LinkShareSheet";
 import { useToast } from "@/components/ui/Toast";
-import { kickMember, regenerateInvite, relinkMember, setMemberRole, type MemberActionResult } from "@/features/teams/actions";
+import { kickMember, regenerateInvite, relinkMember, setMemberRole, unbanMember } from "@/features/teams/actions";
+import type { ActionResult } from "@/lib/action-result";
 
 export type MemberRow = {
   userId: string;
@@ -19,7 +20,11 @@ export type MemberRow = {
   displayName: string | null;
   avatarUrl: string | null;
   isMe: boolean;
+  // 모임을 만든 사람: 내보내거나 권한을 바꿀 수 없다
+  isCreator: boolean;
 };
+// 내보낸 사람(운영자에게만 전달된다). 이름·사진은 내보낼 때의 값이다
+export type BanRow = { userId: string; displayName: string | null; avatarUrl: string | null };
 // 운영자에게만 전달된다
 export type PlayerOption = { id: string; name: string; linkedUserId: string | null };
 
@@ -34,6 +39,7 @@ const FAIL_TEXT: Record<string, string> = {
   forbidden: "운영자만 할 수 있어요.",
   last_owner: "마지막 운영자는 바꿀 수 없어요. 먼저 다른 운영자를 지정해주세요.",
   player_taken: "이미 다른 분과 연결된 이름이에요.",
+  team_creator: "모임을 만든 사람은 내보내거나 권한을 바꿀 수 없어요.",
   failed: "처리하지 못했어요. 잠시 후 다시 시도해주세요.",
 };
 
@@ -44,11 +50,13 @@ export function MemberList({
   members,
   players,
   isOwner,
+  bans,
 }: {
   teamId: string;
   members: MemberRow[];
   players: PlayerOption[];
   isOwner: boolean;
+  bans: BanRow[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -57,23 +65,28 @@ export function MemberList({
   const [error, setError] = useState<string | null>(null);
 
   // 계정 이름: 카카오 닉네임. 없으면 공통 문구
-  const label = (m: MemberRow) => m.displayName ?? "카카오 사용자";
+  const label = (m: { displayName: string | null }) => m.displayName ?? "카카오 사용자";
 
-  // 결과를 토스트로 알리고 목록을 새로 불러온다. 실패하면 시트를 닫지 않고 문구를 보여준다
-  const run = (task: () => Promise<MemberActionResult>, done: string) => {
+  // 결과를 토스트로 알리고 목록을 새로 불러온다.
+  // 실패하면 시트를 닫지 않고 문구를 보여준다. 시트 없이 누른 버튼이면 토스트로 알린다
+  const run = (task: () => Promise<ActionResult>, done: string) => {
     setError(null);
+    const inSheet = dialog !== null;
     startTransition(async () => {
       try {
         const result = await task();
         if (!result.ok) {
-          setError(FAIL_TEXT[result.reason]);
+          const text = FAIL_TEXT[result.reason] ?? FAIL_TEXT.failed;
+          if (inSheet) setError(text);
+          else toast(text);
           return;
         }
         toast(done);
         setDialog(null);
         router.refresh();
       } catch {
-        setError(FAIL_TEXT.failed);
+        if (inSheet) setError(FAIL_TEXT.failed);
+        else toast(FAIL_TEXT.failed);
       }
     });
   };
@@ -126,7 +139,8 @@ export function MemberList({
                 <button type="button" className={actionBtn} onClick={() => setDialog({ kind: "relink", member: m })}>
                   연결 수정
                 </button>
-                {!m.isMe && (
+                {/* 모임을 만든 사람은 다른 운영자도 내보내거나 권한을 바꿀 수 없다 */}
+                {!m.isMe && !m.isCreator && (
                   <>
                     <button
                       type="button"
@@ -155,6 +169,30 @@ export function MemberList({
           </li>
         ))}
       </ul>
+
+      {isOwner && bans.length > 0 && (
+        <section className="mt-[18px]">
+          <div className="mb-2 text-xs font-bold text-sub">내보낸 사람 {bans.length}명</div>
+          <ul className="divide-y divide-line rounded-[18px] border border-line bg-card px-3.5 py-1">
+            {bans.map((b) => (
+              <li key={b.userId} className="flex min-h-14 items-center gap-3 px-1 py-2.5">
+                <Avatar src={b.avatarUrl} />
+                <span className={`min-w-0 flex-1 truncate text-[15px] font-semibold ${b.displayName ? "" : "text-sub"}`}>
+                  {label(b)}
+                </span>
+                <button
+                  type="button"
+                  className={actionBtn}
+                  disabled={pending}
+                  onClick={() => run(() => unbanMember(teamId, b.userId), "다시 초대 링크로 들어올 수 있어요")}
+                >
+                  되돌리기
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {isOwner && (
         <section className="mt-[18px]">

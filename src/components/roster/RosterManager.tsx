@@ -26,6 +26,8 @@ export function RosterManager({
   isOwner: boolean;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 시트에서 저장하는 동안 다른 행을 열지 못하게 한다
+  const [saving, setSaving] = useState(false);
   const selected = players.find((p) => p.id === selectedId) ?? null;
 
   if (players.length === 0) {
@@ -44,6 +46,7 @@ export function RosterManager({
           <li key={p.id}>
             <button
               type="button"
+              disabled={saving}
               onClick={() => setSelectedId(p.id)}
               className="flex min-h-14 w-full items-center gap-3 px-1 py-2.5 text-left"
             >
@@ -69,6 +72,7 @@ export function RosterManager({
           sport={sport}
           isOwner={isOwner}
           onClose={() => setSelectedId(null)}
+          onPendingChange={setSaving}
         />
       )}
     </>

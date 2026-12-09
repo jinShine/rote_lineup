@@ -27,9 +27,19 @@ export async function addPlayers(teamId: string, names: string[]): Promise<AddPl
 
   // 멤버만 등록할 수 있다(RLS도 막지만 친절한 오류를 위해 먼저 확인)
   const me = await getMembership(teamId);
-  if (!me) return { ok: false, duplicate: [], error: "이 모임의 멤버만 팀원을 등록할 수 있어요." };
-
   const supabase = await createServerSupabase();
+  if (!me) {
+    // 세션이 없거나 만료됐으면 다시 로그인하도록 안내한다(실패 경로에서만 한 번 더 확인)
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    return {
+      ok: false,
+      duplicate: [],
+      error: user ? "이 모임의 멤버만 팀원을 등록할 수 있어요." : "로그인이 필요해요. 다시 로그인해주세요.",
+    };
+  }
+
   const { error } = await supabase
     .from("players")
     .insert(cleaned.map((display_name) => ({ team_id: teamId, display_name })));
@@ -53,8 +63,6 @@ export async function addPlayers(teamId: string, names: string[]): Promise<AddPl
 
 // ───────────────────────── 팀원 수정 · 운영자 전용 ─────────────────────────
 
-export type UpdatePlayerResult = ActionResult;
-
 export type OwnerActionResult = { ok: true } | { ok: false; reason: "forbidden" | "failed" };
 
 const MEMO_MAX = 500;
@@ -76,56 +84,59 @@ async function requireOwner(playerId: string) {
   return ctx && ctx.isOwner ? ctx : null;
 }
 
-// 이름·포지션 수정은 모든 멤버가 할 수 있다
-export async function updatePlayer(
+export type PlayerFields = { displayName?: string; mainPos?: string | null; subPos?: string | null };
+export type PrivateFields = { memo?: string | null; phone?: string | null };
+
+// 선수 정보 저장. 이름·포지션은 모든 멤버, 운영 메모·전화번호(privateFields)는 운영자만.
+// save_player RPC 한 번으로 저장하므로 둘 중 하나만 반영되는 일이 없다
+export async function savePlayer(
   playerId: string,
-  patch: { displayName?: string; mainPos?: string | null; subPos?: string | null },
-): Promise<UpdatePlayerResult> {
+  fields: PlayerFields,
+  privateFields: PrivateFields | null,
+): Promise<ActionResult> {
   const ctx = await requireRole(playerId);
   if (!ctx) return { ok: false, reason: "forbidden" };
+  // 운영자에서 해제된 뒤 저장한 경우: 멤버가 아니라서 막힌 것(forbidden)과 구분한다
+  if (privateFields && !ctx.isOwner) return { ok: false, reason: "not_owner" };
 
   const sport = [ctx.player.teams].flat()[0]?.default_sport === "soccer" ? "soccer" : "futsal";
   const allowed = POSITIONS[sport];
   const update: { display_name?: string; main_pos?: string | null; sub_pos?: string | null } = {};
-  if (patch.displayName !== undefined) {
-    const name = normalizeName(patch.displayName);
+  if (fields.displayName !== undefined) {
+    const name = normalizeName(fields.displayName);
     if (name.length === 0 || name.length > NAME_MAX) return { ok: false, reason: "invalid" };
     update.display_name = name;
   }
-  for (const [key, value] of [["main_pos", patch.mainPos], ["sub_pos", patch.subPos]] as const) {
+  for (const [key, value] of [["main_pos", fields.mainPos], ["sub_pos", fields.subPos]] as const) {
     if (value === undefined) continue;
     // 모임 종목의 포지션 목록에 있는 값만 받는다
     if (value !== null && !(allowed as readonly string[]).includes(value)) return { ok: false, reason: "invalid" };
     update[key] = value;
   }
-  if (Object.keys(update).length === 0) return { ok: true, data: undefined };
 
-  const { error } = await ctx.supabase.from("players").update(update).eq("id", playerId);
+  let priv: { memo?: string | null; phone?: string | null } | null = null;
+  if (privateFields) {
+    const tooLong = (v: string | null | undefined, max: number) => (v?.trim().length ?? 0) > max;
+    // 입력칸 maxLength로 막히므로 여기까지 오면 일반 오류로 돌려준다("invalid"는 이름 오류 문구로 쓰인다)
+    if (tooLong(privateFields.memo, MEMO_MAX) || tooLong(privateFields.phone, PHONE_MAX)) {
+      return { ok: false, reason: "failed" };
+    }
+    // 빈 칸은 null로 저장한다
+    const clean = (v: string | null) => {
+      const t = v?.trim() ?? "";
+      return t.length === 0 ? null : t;
+    };
+    priv = {};
+    if (privateFields.memo !== undefined) priv.memo = clean(privateFields.memo);
+    if (privateFields.phone !== undefined) priv.phone = clean(privateFields.phone);
+  }
+
+  const { error } = await ctx.supabase.rpc("save_player", { p_player: playerId, p_fields: update, p_private: priv });
   if (!error) return { ok: true, data: undefined };
   const reason = rpcReason(error);
-  return { ok: false, reason: reason === "duplicate" || reason === "forbidden" ? reason : "failed" };
-}
-
-// 운영 메모·전화번호는 운영자만 쓴다(RLS도 막는다).
-export async function updatePrivate(
-  playerId: string,
-  patch: { memo?: string | null; phone?: string | null },
-): Promise<OwnerActionResult> {
-  const ctx = await requireOwner(playerId);
-  if (!ctx) return { ok: false, reason: "forbidden" };
-  const { supabase } = ctx;
-  const tooLong = (v: string | null | undefined, max: number) => (v?.trim().length ?? 0) > max;
-  if (tooLong(patch.memo, MEMO_MAX) || tooLong(patch.phone, PHONE_MAX)) return { ok: false, reason: "failed" };
-  const clean = (v: string | null | undefined) => {
-    const t = v?.trim() ?? "";
-    return t.length === 0 ? null : t;
-  };
-  const row: { player_id: string; memo?: string | null; phone?: string | null } = { player_id: playerId };
-  if (patch.memo !== undefined) row.memo = clean(patch.memo);
-  if (patch.phone !== undefined) row.phone = clean(patch.phone);
-  const { error } = await supabase.from("player_private").upsert(row, { onConflict: "player_id" });
-  if (error) return error.code === "42501" ? { ok: false, reason: "forbidden" } : { ok: false, reason: "failed" };
-  return { ok: true };
+  if (reason === "duplicate" || reason === "not_owner") return { ok: false, reason };
+  if (reason === "forbidden" || reason === "not_member") return { ok: false, reason: "forbidden" };
+  return { ok: false, reason: "failed" };
 }
 
 // 보관 처리: 목록과 새 경기에서 빠지지만 지난 기록은 남는다

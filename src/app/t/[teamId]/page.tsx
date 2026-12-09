@@ -29,15 +29,17 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
   if (!me) redirect("/");
 
   const supabase = await createServerSupabase();
-  const [{ data: team }, { data: auth }] = await Promise.all([
-    supabase.from("teams").select("id, name, default_sport, invite_token").eq("id", teamId).maybeSingle(),
-    supabase.auth.getUser(),
-  ]);
+  const { data: team } = await supabase
+    .from("teams")
+    .select("id, name, default_sport, invite_token")
+    .eq("id", teamId)
+    .maybeSingle();
   if (!team) redirect("/");
 
   const sport = SPORT_LABEL[team.default_sport as keyof typeof SPORT_LABEL] ?? "풋살";
   const role = me.role === "owner" ? "운영자" : "멤버";
-  const avatar = (auth.user?.user_metadata?.avatar_url as string | undefined) ?? null;
+  // getMembership이 이미 확인한 멤버십의 사진을 쓴다(getUser를 다시 부르지 않는다)
+  const avatar = me.avatarUrl;
 
   return (
     <>

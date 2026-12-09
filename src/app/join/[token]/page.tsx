@@ -6,7 +6,6 @@ import { Header } from "@/components/ui/Header";
 import { ExpiredInvite } from "@/components/join/ExpiredInvite";
 import { ClaimGrid } from "@/components/join/ClaimGrid";
 import { JoinGate } from "@/components/join/JoinGate";
-import { getMembership } from "@/lib/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 
@@ -61,10 +60,16 @@ async function Join({ params }: { params: Params }) {
   const { data: team } = await supabase.from("teams").select("id, name").eq("invite_token", token).maybeSingle();
   if (!team) return <JoinGate token={token} />;
 
-  const me = await getMembership(team.id);
+  // 위에서 확인한 user로 멤버십을 바로 읽는다(getMembership은 getUser를 다시 부른다)
+  const { data: me } = await supabase
+    .from("team_members")
+    .select("player_id")
+    .eq("team_id", team.id)
+    .eq("user_id", user.id)
+    .maybeSingle();
   if (!me) return <JoinGate token={token} />;
   // 이미 선수와 연결된 계정은 바로 모임 홈으로
-  if (me.playerId) redirect(`/t/${team.id}`);
+  if (me.player_id) redirect(`/t/${team.id}`);
 
   const [{ data: players }, { data: members }] = await Promise.all([
     supabase.from("players").select("id, display_name").eq("team_id", team.id).is("archived_at", null).order("display_name"),

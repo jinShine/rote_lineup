@@ -123,6 +123,35 @@ test("내보낸 멤버는 모임에 들어갈 수 없다", async ({ browser }) =
   await ownerCtx.close();
 });
 
+test("내보낸 멤버를 되돌리면 초대 링크로 다시 합류한다", async ({ browser }) => {
+  const { teamId, token, owner, ownerCtx } = await setup(browser);
+  await addMember(teamId, "member@rote.test", "member");
+  await linkPlayer(teamId, "member@rote.test", "이준호");
+
+  await owner.goto(`/t/${teamId}/members`);
+  // 모임을 만든 사람(운영자 본인) 행에는 내보내기가 없고, 내보낸 사람이 없으면 목록도 없다
+  await expect(owner.getByText(/내보낸 사람/)).toHaveCount(0);
+  await owner.getByRole("listitem").filter({ hasText: "멤버박" }).getByRole("button", { name: "내보내기" }).click();
+  await owner.getByRole("dialog").getByRole("button", { name: "내보내기" }).click();
+  await expect(owner.getByText("멤버박님을 내보냈어요")).toBeVisible();
+
+  const banned = owner.getByRole("listitem").filter({ hasText: "멤버박" });
+  await expect(owner.getByText("내보낸 사람 1명")).toBeVisible();
+  await banned.getByRole("button", { name: "되돌리기" }).click();
+  await expect(owner.getByText("다시 초대 링크로 들어올 수 있어요")).toBeVisible();
+  await expect(owner.getByText(/내보낸 사람/)).toHaveCount(0);
+
+  // 내보낼 때 연결이 지워졌으므로 다시 선수를 고른다
+  const page = await memberPage(browser);
+  await page.goto(`/join/${token}`);
+  await expect(page.getByRole("heading", { name: "나는 누구인가요?" })).toBeVisible();
+  await page.getByRole("button", { name: "이준호" }).click();
+  await page.waitForURL(`**/t/${teamId}`);
+  await expect(page.getByText("이준호님으로 FC 수요일에 합류했어요")).toBeVisible();
+  await page.context().close();
+  await ownerCtx.close();
+});
+
 test("운영자로 지정하면 선수 시트에 운영 메모가 보인다", async ({ browser }) => {
   const { teamId, owner, ownerCtx } = await setup(browser);
   await addMember(teamId, "member@rote.test", "member");
