@@ -155,3 +155,24 @@ export async function listAttendeeNames(gameId: string): Promise<string[]> {
   if (error) throw error;
   return (data ?? []).map((a) => a.name_snapshot).sort();
 }
+
+// 테스트 전용: 추첨 상태. 참석자 이름 → 팀 라벨(없으면 null), 쿼터 수, placements 행 수
+export async function readDraw(gameId: string) {
+  const db = admin();
+  const [{ data: sides, error: se }, { data: attendees, error: ae }, { data: matches, error: me }] = await Promise.all([
+    db.from("sides").select("id, label").eq("game_id", gameId),
+    db.from("attendees").select("name_snapshot, side_id, side_order").eq("game_id", gameId),
+    db.from("matches").select("id").eq("game_id", gameId),
+  ]);
+  if (se || ae || me) throw se ?? ae ?? me;
+  const label = new Map((sides ?? []).map((s) => [s.id, s.label as string]));
+  const matchIds = (matches ?? []).map((m) => m.id);
+  const { count, error: pe } = await db
+    .from("placements")
+    .select("id", { count: "exact", head: true })
+    .in("match_id", matchIds);
+  if (pe) throw pe;
+  const teamOf: Record<string, string | null> = {};
+  for (const a of attendees ?? []) teamOf[a.name_snapshot] = a.side_id ? (label.get(a.side_id) ?? null) : null;
+  return { teamOf, matchCount: matchIds.length, placementCount: count ?? 0 };
+}

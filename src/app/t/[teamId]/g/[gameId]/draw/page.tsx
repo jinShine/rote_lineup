@@ -1,0 +1,114 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { Header } from "@/components/ui/Header";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { DrawBoard } from "@/components/game/DrawBoard";
+import { getMembership } from "@/lib/auth";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { formatGameDateShort } from "@/lib/game/datetime";
+import { drawTeams } from "@/lib/game/draw";
+import type { TeamCount } from "@/lib/game/formats";
+import type { TeamLabel } from "@/lib/teamColors";
+import { UUID_RE } from "@/lib/validate";
+
+type Params = Promise<{ teamId: string; gameId: string }>;
+
+export default function DrawPage({ params }: { params: Params }) {
+  return (
+    <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
+      <Suspense fallback={<PageSkeleton />}>
+        <Draw params={params} />
+      </Suspense>
+    </main>
+  );
+}
+
+async function Draw({ params }: { params: Params }) {
+  await connection();
+  const { teamId, gameId } = await params;
+  const me = await getMembership(teamId);
+  if (!me) redirect("/");
+  if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
+
+  const supabase = await createServerSupabase();
+  const { data: game } = await supabase
+    .from("games")
+    .select("id, starts_at, format, team_count")
+    .eq("id", gameId)
+    .eq("team_id", teamId)
+    .maybeSingle();
+  if (!game) redirect(`/t/${teamId}`);
+
+  const [{ data: attendeeRows }, { data: sides }, { count: quarterCount }] = await Promise.all([
+    supabase
+      .from("attendees")
+      .select("id, name_snapshot, side_id, side_order")
+      .eq("game_id", gameId)
+      .is("excluded_at", null)
+      .order("created_at"),
+    supabase.from("sides").select("id, label").eq("game_id", gameId),
+    supabase.from("matches").select("id", { count: "exact", head: true }).eq("game_id", gameId),
+  ]);
+
+  const teamCount = game.team_count as TeamCount;
+  const rows = attendeeRows ?? [];
+  const attendees = rows.map((a) => ({ id: a.id, name: a.name_snapshot }));
+  const attendHref = `/t/${teamId}/g/${gameId}/attend`;
+  const header = <Header title="팀 추첨" backHref={attendHref} right={formatGameDateShort(game.starts_at)} />;
+
+  // 참석자가 팀 수 × 2명보다 적으면 추첨하지 않는다
+  if (attendees.length < teamCount * 2) {
+    return (
+      <>
+        {header}
+        <div className="px-[18px] pt-6 text-center">
+          <p className="mb-4 break-keep text-[14px] text-sub">
+            {teamCount}팀으로 나누려면 참석자가 {teamCount * 2}명 이상 필요해요. 지금 {attendees.length}명이에요.
+          </p>
+          <Link
+            href={attendHref}
+            className="inline-flex h-11 items-center rounded-xl border border-line bg-card2 px-4 text-[13px] font-extrabold"
+          >
+            참석자 고르기로
+          </Link>
+        </div>
+      </>
+    );
+  }
+
+  // 확정된 추첨이 있으면 그대로, 없으면 여기서 새로 뽑는다(저장은 [라인업 짜기]에서)
+  const labelOf = new Map((sides ?? []).map((s) => [s.id, s.label as TeamLabel]));
+  const committed = rows.some((a) => a.side_id !== null);
+  let initial: Record<TeamLabel, string[]>;
+  if (committed) {
+    initial = { A: [], B: [], C: [] };
+    const sorted = [...rows].sort((a, b) => (a.side_order ?? 0) - (b.side_order ?? 0));
+    for (const a of sorted) {
+      const label = a.side_id ? labelOf.get(a.side_id) : undefined;
+      if (label) initial[label].push(a.id);
+    }
+  } else {
+    initial = drawTeams(
+      attendees.map((a) => a.id),
+      teamCount,
+    );
+  }
+
+  return (
+    <>
+      {header}
+      <DrawBoard
+        teamId={teamId}
+        gameId={gameId}
+        teamCount={teamCount}
+        format={game.format}
+        quarterCount={quarterCount ?? 0}
+        attendees={attendees}
+        initial={initial}
+        committed={committed}
+      />
+    </>
+  );
+}

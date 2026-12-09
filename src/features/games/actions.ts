@@ -3,7 +3,9 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { rpcReason, type ActionResult } from "@/lib/action-result";
 import { NAME_MAX, normalizeName, UUID_RE } from "@/lib/validate";
-import { canUseHalf, FORMATS, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
+import { canUseHalf, FORMATS, PRESETS, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
+import { buildDrawPayload, type DrawMatch } from "@/lib/game/draw";
+import type { TeamLabel } from "@/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_RANGE } from "@/lib/game/periods";
 
 export type GameSetupInput = {
@@ -106,4 +108,69 @@ export async function renameTemp(attendeeId: string, name: string): Promise<Acti
   const { error } = await supabase.rpc("rename_temp_attendee", { p_attendee: attendeeId, p_name: clean });
   if (error) return { ok: false, reason: rpcReason(error) };
   return { ok: true, data: { name: clean } };
+}
+
+// ───────── 추첨 ─────────
+
+const LABELS: TeamLabel[] = ["A", "B", "C"];
+
+// 화면에서 정한 팀을 확정한다. 배치(slots)는 클라이언트 값을 받지 않고 DB의 쿼터·프리셋으로 여기서 계산한다
+export async function commitDraw(gameId: string, teams: Record<TeamLabel, string[]>): Promise<ActionResult> {
+  const fail = (reason: string): ActionResult => ({ ok: false, reason });
+  if (!UUID_RE.test(gameId) || !teams || typeof teams !== "object") return fail("invalid_input");
+
+  const supabase = await createServerSupabase();
+  const { data: game } = await supabase.from("games").select("sport, format, team_count").eq("id", gameId).maybeSingle();
+  if (!game) return fail("not_found");
+  const preset = PRESETS[game.sport as Sport]?.[game.format];
+  if (!preset) return fail("unknown");
+
+  // 쓰는 팀만 남기고, 안 쓰는 팀(2팀 경기의 C)은 비어 있어야 한다
+  const used = LABELS.slice(0, game.team_count);
+  const clean: Record<TeamLabel, string[]> = { A: [], B: [], C: [] };
+  for (const label of LABELS) {
+    const list = teams[label] ?? [];
+    if (!Array.isArray(list) || !list.every((id) => typeof id === "string" && UUID_RE.test(id))) return fail("invalid_input");
+    if (!used.includes(label) && list.length > 0) return fail("invalid_draw");
+    clean[label] = [...list];
+  }
+  if (used.some((label) => clean[label].length === 0)) return fail("invalid_draw");
+
+  const [{ data: attendees, error: ae }, { data: sides, error: se }, { data: matches, error: me }] = await Promise.all([
+    supabase.from("attendees").select("id").eq("game_id", gameId).is("excluded_at", null),
+    supabase.from("sides").select("id, label").eq("game_id", gameId),
+    supabase.from("matches").select("id, home_side_id, away_side_id").eq("game_id", gameId).order("order_index"),
+  ]);
+  if (ae || se || me || !attendees || !sides || !matches) return fail("unknown");
+  if (attendees.length < game.team_count * 2) return fail("not_enough");
+
+  // 받은 id가 이 경기의 참석자 전원과 정확히 같아야 한다(빠짐·중복·다른 경기 id 거부)
+  const given = used.flatMap((label) => clean[label]);
+  const want = new Set(attendees.map((a) => a.id));
+  if (given.length !== want.size || new Set(given).size !== given.length || !given.every((id) => want.has(id))) {
+    return fail("invalid_draw");
+  }
+
+  const labelOf = new Map(sides.map((s) => [s.id, s.label as TeamLabel]));
+  const drawMatches: DrawMatch[] = [];
+  for (const m of matches) {
+    const home = labelOf.get(m.home_side_id);
+    const away = labelOf.get(m.away_side_id);
+    if (!home || !away) return fail("unknown");
+    drawMatches.push({ id: m.id, home, away });
+  }
+
+  const { assign, slots } = buildDrawPayload(clean, drawMatches, preset);
+  const { error } = await supabase.rpc("apply_draw", { p_game: gameId, p_assign: assign, p_slots: slots });
+  if (error) return fail(rpcReason(error));
+  return { ok: true, data: undefined };
+}
+
+// 추첨을 되돌린다(팀 배정·모든 쿼터 배치 삭제). 참석자를 다시 고를 수 있게 된다
+export async function clearDraw(gameId: string): Promise<ActionResult> {
+  if (!UUID_RE.test(gameId)) return { ok: false, reason: "invalid_input" };
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.rpc("clear_draw", { p_game: gameId });
+  if (error) return { ok: false, reason: rpcReason(error) };
+  return { ok: true, data: undefined };
 }

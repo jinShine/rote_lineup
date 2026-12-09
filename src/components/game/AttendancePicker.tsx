@@ -9,7 +9,8 @@ import { Chip } from "@/components/ui/Chip";
 import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 import { PasteResolver } from "@/components/roster/PasteResolver";
-import { addAttendees, removeAttendee, renameTemp, type AttendeeRow } from "@/features/games/actions";
+import { RedrawConfirmSheet } from "@/components/game/RedrawConfirmSheet";
+import { addAttendees, clearDraw, removeAttendee, renameTemp, type AttendeeRow } from "@/features/games/actions";
 import type { PasteItem, RosterEntry } from "@/lib/names";
 import { NAME_MAX, normalizeName } from "@/lib/validate";
 
@@ -35,6 +36,8 @@ type Props = {
   attendees: AttendeeRow[];
   // 추첨이 끝났으면 읽기 전용
   drawn: boolean;
+  // 추첨 되돌리기 확인 문구에 쓰는 쿼터 수
+  quarterCount?: number;
   // 임시 이름 중복 검사용 팀원 이름(보관 포함). 생략하면 players 이름
   playerNames?: string[];
 };
@@ -52,7 +55,17 @@ function reasonMessage(reason: string): string {
 // 낙관적 추가 중인 행의 임시 id
 const pendingId = (playerId: string) => `pending:${playerId}`;
 
-export function AttendancePicker({ teamId, gameId, format, teamCount, players, attendees, drawn, playerNames }: Props) {
+export function AttendancePicker({
+  teamId,
+  gameId,
+  format,
+  teamCount,
+  players,
+  attendees,
+  drawn,
+  quarterCount = 0,
+  playerNames,
+}: Props) {
   const router = useRouter();
   const toast = useToast();
   const [tab, setTab] = useState<"load" | "paste">("load");
@@ -66,6 +79,9 @@ export function AttendancePicker({ teamId, gameId, format, teamCount, players, a
   // 저장 중인 선수 id(같은 행을 연달아 누르지 못하게)
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<AttendeeRow | null>(null);
+  // 추첨 되돌리기 확인 시트
+  const [undoOpen, setUndoOpen] = useState(false);
+  const [undoing, setUndoing] = useState(false);
 
   const byPlayer = useMemo(() => {
     const m = new Map<string, AttendeeRow>();
@@ -161,6 +177,17 @@ export function AttendancePicker({ teamId, gameId, format, teamCount, players, a
     setTab("load");
   };
 
+  // 추첨을 되돌리고(팀 배정·배치 삭제) 이 화면을 새로 불러와 편집 상태로 돌아온다
+  const undoDraw = async () => {
+    setUndoing(true);
+    const res = await clearDraw(gameId);
+    setUndoing(false);
+    setUndoOpen(false);
+    if (!res.ok) return toast("되돌리지 못했어요. 잠시 후 다시 시도해주세요.");
+    toast("추첨을 되돌렸어요. 참석자를 바꿀 수 있어요");
+    router.refresh();
+  };
+
   // 명단에 보일 팀원: 보관 안 된 팀원 + 보관됐지만 이미 참석 중인 팀원
   const visiblePlayers = players.filter((p) => !p.archived || byPlayer.has(p.id));
   const roster: RosterEntry[] = players.filter((p) => !p.archived).map((p) => ({ id: p.id, displayName: p.displayName }));
@@ -170,10 +197,21 @@ export function AttendancePicker({ teamId, gameId, format, teamCount, players, a
       <div className="flex-1 px-[18px] pb-44">
         {drawn ? (
           <>
-            <p className="mb-3 mt-1 flex gap-2 rounded-[14px] border border-line bg-card px-3.5 py-3 text-[13px] text-sub">
-              <span aria-hidden="true">ⓘ</span>
-              <span className="break-keep">{DRAWN_MSG}</span>
-            </p>
+            <div className="mb-3 mt-1 rounded-[14px] border border-line bg-card px-3.5 py-3 text-[13px] text-sub">
+              <p className="flex gap-2">
+                <span aria-hidden="true">ⓘ</span>
+                <span className="break-keep">{DRAWN_MSG}</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => setUndoOpen(true)}
+                className="mt-1.5 inline-flex min-h-11 items-center"
+              >
+                <span className="rounded-full border border-line bg-card2 px-3 py-[7px] text-xs font-bold text-text">
+                  추첨 되돌리고 참석자 바꾸기
+                </span>
+              </button>
+            </div>
             <ul className="divide-y divide-line">
               {rows.map((r) => {
                 const p = r.playerId ? players.find((x) => x.id === r.playerId) : undefined;
@@ -325,6 +363,16 @@ export function AttendancePicker({ teamId, gameId, format, teamCount, players, a
           </Button>
         )}
       </div>
+
+      <RedrawConfirmSheet
+        open={undoOpen}
+        quarterCount={quarterCount}
+        title="추첨을 되돌릴까요?"
+        confirmLabel="추첨 되돌리기"
+        busy={undoing}
+        onCancel={() => setUndoOpen(false)}
+        onConfirm={undoDraw}
+      />
 
       {renaming && (
         <RenameSheet

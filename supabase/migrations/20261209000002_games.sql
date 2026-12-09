@@ -533,3 +533,172 @@ grant execute on function
   public.remove_attendee(uuid),
   public.rename_temp_attendee(uuid, text)
 to authenticated;
+
+-- ═════════════════════════ Task 8: 팀 추첨 ═════════════════════════
+-- 규칙
+--   * 추첨 결과는 화면에서 계산하고, [라인업 짜기]에서 apply_draw로 한 번에 확정한다.
+--   * 받은 id는 모두 대상 경기 소속인지 검사한다. 어긋나면 invalid_draw.
+--     - p_assign: 제외되지 않은 참석자 전원을 정확히 한 번씩, 라벨은 그 경기 sides 중 하나
+--     - p_slots: match_id는 그 경기 쿼터, 선수는 그 쿼터의 두 팀 중 한 팀에 배정된 사람,
+--       쿼터마다 두 팀 선수 전원을 정확히 한 번씩
+--   * placements.side_id는 클라이언트 값이 아니라 p_assign의 팀에서 정한다.
+
+-- ───────────────────────── RPC: apply_draw ─────────────────────────
+-- p_assign = [{attendee_id, label, order}], p_slots = [{match_id, attendee_id, role, pos, x, d}]
+create function public.apply_draw(p_game uuid, p_assign jsonb, p_slots jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_aid   uuid[];
+  v_lbl   text[];
+  v_ord   int[];
+  v_mid   uuid[];
+  v_said  uuid[];
+  v_role  text[];
+  v_pos   text[];
+  v_x     real[];
+  v_d     real[];
+begin
+  perform public.lock_game_for_member(p_game);
+
+  -- OR은 평가 순서가 보장되지 않으므로 배열 여부를 먼저 따로 검사한다
+  if jsonb_typeof(p_assign) is distinct from 'array' then
+    raise exception 'invalid_draw';
+  end if;
+  if jsonb_typeof(p_slots) is distinct from 'array' then
+    raise exception 'invalid_draw';
+  end if;
+
+  begin
+    -- 파싱. uuid·숫자 형식이 틀리면 아래 exception 절에서 invalid_draw로 바꾼다
+    select coalesce(array_agg((e ->> 'attendee_id')::uuid order by o), '{}'),
+           coalesce(array_agg(e ->> 'label' order by o), '{}'),
+           coalesce(array_agg((e ->> 'order')::int order by o), '{}')
+      into v_aid, v_lbl, v_ord
+      from jsonb_array_elements(p_assign) with ordinality as x(e, o);
+
+    select coalesce(array_agg((e ->> 'match_id')::uuid order by o), '{}'),
+           coalesce(array_agg((e ->> 'attendee_id')::uuid order by o), '{}'),
+           coalesce(array_agg(e ->> 'role' order by o), '{}'),
+           coalesce(array_agg(e ->> 'pos' order by o), '{}'),
+           coalesce(array_agg((e ->> 'x')::real order by o), '{}'),
+           coalesce(array_agg((e ->> 'd')::real order by o), '{}')
+      into v_mid, v_said, v_role, v_pos, v_x, v_d
+      from jsonb_array_elements(p_slots) with ordinality as x(e, o);
+
+    -- p_assign: 빈 값, 중복, 다른 경기·제외된 참석자, 없는 라벨
+    if exists (
+      select 1 from unnest(v_aid, v_lbl, v_ord) as a(aid, lbl, ord)
+       where a.aid is null or a.lbl is null or a.ord is null or a.ord < 0
+          or not exists (
+            select 1 from public.attendees t
+             where t.id = a.aid and t.game_id = p_game and t.excluded_at is null
+          )
+          or not exists (select 1 from public.sides s where s.game_id = p_game and s.label = a.lbl)
+    ) then
+      raise exception 'invalid_draw';
+    end if;
+    -- 전원을 정확히 한 번씩: 중복이 없고 개수가 참석자 수와 같다
+    if (select count(distinct aid) from unnest(v_aid) as aid) <> cardinality(v_aid)
+       or cardinality(v_aid) <> (
+         select count(*) from public.attendees t where t.game_id = p_game and t.excluded_at is null
+       ) then
+      raise exception 'invalid_draw';
+    end if;
+
+    -- p_slots: 빈 값·잘못된 role, 다른 경기 쿼터, 그 쿼터 두 팀이 아닌 선수
+    if exists (
+      select 1 from unnest(v_mid, v_said, v_role) as sl(mid, aid, role)
+       where sl.mid is null or sl.aid is null or sl.role is null or sl.role not in ('field', 'bench')
+          or not exists (
+            select 1
+              from public.matches m
+              join unnest(v_aid, v_lbl) as a(aid, lbl) on a.aid = sl.aid
+              join public.sides s on s.game_id = p_game and s.label = a.lbl
+             where m.id = sl.mid and m.game_id = p_game
+               and s.id in (m.home_side_id, m.away_side_id)
+          )
+    ) then
+      raise exception 'invalid_draw';
+    end if;
+    -- 같은 쿼터·선수 중복 금지
+    if (select count(*) from (select distinct mid, aid from unnest(v_mid, v_said) as sl(mid, aid)) d) <> cardinality(v_mid) then
+      raise exception 'invalid_draw';
+    end if;
+    -- 쿼터마다 두 팀 선수 전원이 있어야 한다(위 검사와 합쳐 정확히 한 번씩)
+    if exists (
+      select 1
+        from public.matches m
+       where m.game_id = p_game
+         and (select count(*) from unnest(v_mid) as mid where mid = m.id) <> (
+           select count(*)
+             from unnest(v_aid, v_lbl) as a(aid, lbl)
+             join public.sides s on s.game_id = p_game and s.label = a.lbl
+            where s.id in (m.home_side_id, m.away_side_id)
+         )
+    ) then
+      raise exception 'invalid_draw';
+    end if;
+
+    -- 쓰기: 팀 배정 → 기존 배치 삭제 → 새 배치
+    update public.attendees t
+       set side_id = s.id, side_order = a.ord
+      from unnest(v_aid, v_lbl, v_ord) as a(aid, lbl, ord)
+      join public.sides s on s.game_id = p_game and s.label = a.lbl
+     where t.id = a.aid;
+    update public.attendees t
+       set side_id = null, side_order = null
+     where t.game_id = p_game and t.excluded_at is not null;
+
+    delete from public.placements p
+     using public.matches m
+     where m.id = p.match_id and m.game_id = p_game;
+
+    insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    select sl.mid, t.side_id, sl.aid, sl.role, nullif(sl.pos, ''), sl.x, sl.d
+      from unnest(v_mid, v_said, v_role, v_pos, v_x, v_d) as sl(mid, aid, role, pos, x, d)
+      join public.attendees t on t.id = sl.aid;
+  exception
+    when invalid_text_representation or numeric_value_out_of_range or check_violation
+      or not_null_violation or string_data_right_truncation then
+      raise exception 'invalid_draw';
+  end;
+
+  perform public.bump_game(p_game);
+end;
+$$;
+
+-- ───────────────────────── RPC: clear_draw ─────────────────────────
+-- 팀 배정과 모든 쿼터의 배치를 비운다(참석자를 다시 고르기 위해)
+create function public.clear_draw(p_game uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.lock_game_for_member(p_game);
+
+  delete from public.placements p
+   using public.matches m
+   where m.id = p.match_id and m.game_id = p_game;
+  update public.attendees t
+     set side_id = null, side_order = null
+   where t.game_id = p_game;
+
+  perform public.bump_game(p_game);
+end;
+$$;
+
+revoke execute on function
+  public.apply_draw(uuid, jsonb, jsonb),
+  public.clear_draw(uuid)
+from public, anon;
+
+grant execute on function
+  public.apply_draw(uuid, jsonb, jsonb),
+  public.clear_draw(uuid)
+to authenticated;

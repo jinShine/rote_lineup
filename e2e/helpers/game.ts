@@ -1,6 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { loadEnvConfig } from "@next/env";
-import { DEFAULT_FORMAT, type PeriodMode, type Sport, type TeamCount } from "../../src/lib/game/formats";
+import { DEFAULT_FORMAT, PRESETS, type PeriodMode, type Sport, type TeamCount } from "../../src/lib/game/formats";
+import { buildDrawPayload, drawTeams, type DrawMatch } from "../../src/lib/game/draw";
+import type { TeamLabel } from "../../src/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_DEFAULTS } from "../../src/lib/game/periods";
 
 // Playwright 프로세스에는 .env.local이 로드되지 않으므로 직접 읽는다
@@ -85,4 +87,32 @@ export async function createGameAs(who: Who, teamId: string, overrides: GameOver
   });
   if (error) throw error;
   return data as string;
+}
+
+// 테스트 전용: commitDraw와 같은 계산(drawTeams → buildDrawPayload)으로 그 사용자가 apply_draw를 부른다.
+// 확정된 팀(attendee id 목록)을 돌려준다
+export async function drawGameAs(who: Who, gameId: string): Promise<Record<TeamLabel, string[]>> {
+  const supabase = await clientAs(who);
+  const { data: game, error } = await supabase.from("games").select("sport, format, team_count").eq("id", gameId).single();
+  if (error) throw error;
+  const [{ data: attendees, error: ae }, { data: sides, error: se }, { data: matches, error: me }] = await Promise.all([
+    supabase.from("attendees").select("id").eq("game_id", gameId).is("excluded_at", null).order("created_at"),
+    supabase.from("sides").select("id, label").eq("game_id", gameId),
+    supabase.from("matches").select("id, home_side_id, away_side_id").eq("game_id", gameId).order("order_index"),
+  ]);
+  if (ae || se || me) throw ae ?? se ?? me;
+  const label = new Map((sides ?? []).map((s) => [s.id, s.label as TeamLabel]));
+  const drawMatches: DrawMatch[] = (matches ?? []).map((m) => ({
+    id: m.id,
+    home: label.get(m.home_side_id)!,
+    away: label.get(m.away_side_id)!,
+  }));
+  const teams = drawTeams(
+    (attendees ?? []).map((a) => a.id),
+    game.team_count as TeamCount,
+  );
+  const { assign, slots } = buildDrawPayload(teams, drawMatches, PRESETS[game.sport as Sport][game.format]);
+  const { error: re } = await supabase.rpc("apply_draw", { p_game: gameId, p_assign: assign, p_slots: slots });
+  if (re) throw re;
+  return teams;
 }

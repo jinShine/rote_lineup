@@ -5,11 +5,13 @@ import userEvent from "@testing-library/user-event";
 const addAttendees = vi.fn();
 const removeAttendee = vi.fn();
 const renameTemp = vi.fn();
+const clearDraw = vi.fn();
 const refresh = vi.fn();
 vi.mock("@/features/games/actions", () => ({
   addAttendees: (...a: unknown[]) => addAttendees(...a),
   removeAttendee: (...a: unknown[]) => removeAttendee(...a),
   renameTemp: (...a: unknown[]) => renameTemp(...a),
+  clearDraw: (...a: unknown[]) => clearDraw(...a),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh, push: vi.fn() }) }));
 
@@ -49,6 +51,8 @@ beforeEach(() => {
   addAttendees.mockReset();
   removeAttendee.mockReset();
   renameTemp.mockReset();
+  clearDraw.mockReset();
+  refresh.mockReset();
 });
 
 describe("AttendancePicker 카운터", () => {
@@ -150,6 +154,26 @@ describe("AttendancePicker 명단 불러오기", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /이름 수정/ })).toBeNull();
     expect(screen.queryByRole("tab", { name: "붙여넣기" })).toBeNull();
+  });
+
+  it("[추첨 되돌리고 참석자 바꾸기]는 확인 시트를 띄우고, 취소하면 아무것도 하지 않는다", async () => {
+    const user = setup({ drawn: true, quarterCount: 6, attendees: temps(4) });
+    await user.click(screen.getByRole("button", { name: "추첨 되돌리고 참석자 바꾸기" }));
+    const sheet = screen.getByRole("dialog");
+    expect(within(sheet).getByText("다시 추첨하면 모든 쿼터(6개)의 배치가 처음으로 돌아가요.")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(clearDraw).not.toHaveBeenCalled();
+  });
+
+  it("확인하면 clearDraw 후 이 화면을 새로 불러온다", async () => {
+    clearDraw.mockResolvedValue({ ok: true, data: undefined });
+    const user = setup({ drawn: true, quarterCount: 6, attendees: temps(4) });
+    await user.click(screen.getByRole("button", { name: "추첨 되돌리고 참석자 바꾸기" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "추첨 되돌리기" }));
+    expect(clearDraw).toHaveBeenCalledWith("g1");
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

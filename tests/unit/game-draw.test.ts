@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { drawTeams, swapAcross } from "@/lib/game/draw";
+import { buildDrawPayload, drawTeams, swapAcross } from "@/lib/game/draw";
+import { PRESETS } from "@/lib/game/formats";
+import { defaultSlots } from "@/lib/game/placements";
 
 // 시드 고정 LCG
 function lcg(seed: number) {
@@ -32,5 +34,44 @@ describe("swapAcross", () => {
   it("두 사람의 팀과 순서를 맞바꾼다", () => {
     const t = swapAcross({ A: ["a1", "a2"], B: ["b1", "b2"], C: [] }, "a2", "b1");
     expect(t).toEqual({ A: ["a1", "b1"], B: ["a2", "b2"], C: [] });
+  });
+});
+
+describe("buildDrawPayload", () => {
+  const preset = PRESETS.futsal[5];
+  const teams = { A: ["a1", "a2", "a3", "a4", "a5", "a6"], B: ["b1", "b2"], C: ["c1", "c2"] };
+  const matches = [
+    { id: "m0", home: "A", away: "B" },
+    { id: "m1", home: "B", away: "C" },
+    { id: "m2", home: "A", away: "C" },
+  ] as const;
+
+  it("assign은 팀별 순서대로 모든 선수를 한 번씩 담는다", () => {
+    const { assign } = buildDrawPayload(teams, [...matches], preset);
+    expect(assign).toHaveLength(10);
+    expect(assign.filter((a) => a.label === "A").map((a) => [a.attendee_id, a.order])).toEqual(
+      teams.A.map((id, i) => [id, i]),
+    );
+  });
+
+  it("쿼터마다 두 팀 선수 전원의 슬롯을 만들고, 팀의 출전 회차로 벤치를 돌린다", () => {
+    const { slots } = buildDrawPayload(teams, [...matches], preset);
+    expect(slots.filter((s) => s.match_id === "m0")).toHaveLength(8);
+    expect(slots.filter((s) => s.match_id === "m1")).toHaveLength(4);
+    // A팀의 첫 출전(m0)과 두 번째 출전(m2)은 defaultSlots의 appearance 0, 1과 같다
+    const benchOf = (mid: string) =>
+      slots.filter((s) => s.match_id === mid && s.role === "bench").map((s) => s.attendee_id);
+    const want = (appearance: number) =>
+      defaultSlots(teams.A, preset, appearance)
+        .filter((s) => s.role === "bench")
+        .map((s) => s.attendeeId);
+    expect(benchOf("m0")).toEqual(want(0));
+    expect(benchOf("m2")).toEqual(want(1));
+    expect(benchOf("m0")).not.toEqual(benchOf("m2"));
+  });
+
+  it("슬롯은 DB 형식(pos·x·d)으로 바꾼다", () => {
+    const { slots } = buildDrawPayload({ A: ["a"], B: ["b"], C: [] }, [{ id: "m", home: "A", away: "B" }], preset);
+    expect(slots[0]).toEqual({ match_id: "m", attendee_id: "a", role: "field", pos: "GK", x: 50, d: 0.03 });
   });
 });
