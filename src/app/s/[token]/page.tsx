@@ -1,18 +1,26 @@
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { SharedGameView } from "@/components/share/SharedGameView";
+import { sharedMetadata } from "@/lib/game/shareMeta";
 import { sharedFromRpc } from "@/lib/game/snapshot";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 type Params = Promise<{ token: string }>;
 
-// 공유 링크는 검색에 노출하지 않는다. 카카오톡 미리보기(OG)는 Plan 3
-export const metadata: Metadata = {
-  title: "라인업 · 로테",
-  robots: { index: false, follow: false },
-};
+// 같은 요청 안에서 메타데이터와 본문이 게시본을 한 번만 읽는다(RPC는 fetch 메모이즈 대상이 아니라 React cache)
+const loadShared = cache(async (token: string) => {
+  const supabase = await createServerSupabase();
+  return sharedFromRpc(await supabase.rpc("get_shared_game", { p_token: token }));
+});
+
+// 카카오톡 미리보기: "{모임} · {12/11 (금)}" / "{구장} · {형식} 라인업". 검색에는 노출하지 않는다.
+// 본문이 이미 요청 시점 렌더(connection + Suspense)라 메타데이터도 요청마다 만든다
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const { token } = await params;
+  return sharedMetadata(await loadShared(token));
+}
 
 // 보기 링크: 로그인 없이 게시본만 읽는다(get_shared_game). 초안 테이블은 읽지 않는다
 export default function SharedGamePage({ params }: { params: Params }) {
@@ -28,7 +36,5 @@ export default function SharedGamePage({ params }: { params: Params }) {
 async function Shared({ params }: { params: Params }) {
   await connection();
   const { token } = await params;
-  const supabase = await createServerSupabase();
-  const res = await supabase.rpc("get_shared_game", { p_token: token });
-  return <SharedGameView shared={sharedFromRpc(res)} />;
+  return <SharedGameView token={token} shared={await loadShared(token)} />;
 }

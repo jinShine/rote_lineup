@@ -45,7 +45,7 @@ const snapshot: SharedSnapshot = {
 
 describe("SharedLineup(보기 링크)", () => {
   it("모임 이름·날짜·경기 요약과 첫 쿼터 배치·벤치를 읽기 전용으로 보여준다", () => {
-    render(<SharedLineup teamName="FC 수요일" snapshot={snapshot} />);
+    render(<SharedLineup token="t" teamName="FC 수요일" snapshot={snapshot} />);
     expect(screen.getByText("FC 수요일")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "12월 13일 (일) 19:00" })).toBeInTheDocument();
     expect(screen.getByText("상암 B구장 · 풋살 5대5 · 3팀")).toBeInTheDocument();
@@ -60,7 +60,7 @@ describe("SharedLineup(보기 링크)", () => {
   });
 
   it("쿼터 칩에 추가 버튼이 없고, 칩을 누르면 그 쿼터 배치로 바뀐다", async () => {
-    render(<SharedLineup teamName="FC 수요일" snapshot={snapshot} />);
+    render(<SharedLineup token="t" teamName="FC 수요일" snapshot={snapshot} />);
     const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
     expect(within(nav).getAllByRole("button")).toHaveLength(2);
     expect(within(nav).queryByRole("button", { name: /추가/ })).toBeNull();
@@ -71,7 +71,7 @@ describe("SharedLineup(보기 링크)", () => {
   });
 
   it("장소가 없으면 요약에서 뺀다", () => {
-    render(<SharedLineup teamName="FC" snapshot={{ ...snapshot, game: { ...snapshot.game, venue: null } }} />);
+    render(<SharedLineup token="t" teamName="FC" snapshot={{ ...snapshot, game: { ...snapshot.game, venue: null } }} />);
     expect(screen.getByText("풋살 5대5 · 3팀")).toBeInTheDocument();
   });
 });

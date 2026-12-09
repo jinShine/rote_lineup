@@ -133,3 +133,10 @@ export async function bundleAs(who: Who, gameId: string, names: string[]): Promi
   if (re) throw re;
   return data as number;
 }
+
+// 테스트 전용: 그 사용자가 publish_game RPC로 지금 초안을 게시한다
+export async function publishAs(who: Who, gameId: string) {
+  const supabase = await clientAs(who);
+  const { error } = await supabase.rpc("publish_game", { p_game: gameId });
+  if (error) throw error;
+}

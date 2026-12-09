@@ -1,4 +1,5 @@
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { KakaoButton } from "@/components/auth/KakaoButton";
@@ -8,8 +9,22 @@ import { ClaimGrid } from "@/components/join/ClaimGrid";
 import { JoinGate } from "@/components/join/JoinGate";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
+import { inviteMetadata } from "@/lib/game/shareMeta";
 
 type Params = Promise<{ token: string }>;
+
+// 로그인 전에도 모임 이름만 볼 수 있다(invite_preview). 메타데이터와 본문이 한 번만 읽는다
+const loadTeamName = cache(async (token: string): Promise<string | null> => {
+  const supabase = await createServerSupabase();
+  const { data } = await supabase.rpc("invite_preview", { p_token: token });
+  return typeof data === "string" && data ? data : null;
+});
+
+// 카카오톡 미리보기: "{모임 이름}에 초대받았어요". 없거나 만료면 일반 제목
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  const { token } = await params;
+  return inviteMetadata(await loadTeamName(token));
+}
 
 export default function JoinPage({ params }: { params: Params }) {
   return (
@@ -27,8 +42,8 @@ async function Join({ params }: { params: Params }) {
   const { token } = await params;
   const supabase = await createServerSupabase();
 
-  // 로그인 전에도 모임 이름만 볼 수 있다(invite_preview). 없으면 만료된 링크
-  const { data: teamName } = await supabase.rpc("invite_preview", { p_token: token });
+  // 모임 이름이 없으면 만료된 링크
+  const teamName = await loadTeamName(token);
   if (!teamName) return <ExpiredInvite />;
 
   const {

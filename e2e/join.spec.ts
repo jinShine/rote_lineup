@@ -30,8 +30,8 @@ test("로그인 전에는 초대 안내와 카카오 버튼이 보인다", async
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await ctx.newPage();
   await page.goto(`/join/${token}`);
-  await expect(page.getByText("FC 수요일에")).toBeVisible();
-  await expect(page.getByText("초대받았어요")).toBeVisible();
+  // 미리보기 <title>("FC 수요일에 초대받았어요")도 같은 글이라 제목(h1)으로 찾는다
+  await expect(page.getByRole("heading", { level: 1, name: /FC 수요일에\s*초대받았어요/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "카카오로 참여하기" })).toBeVisible();
   await ctx.close();
   await ownerCtx.close();

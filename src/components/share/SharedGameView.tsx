@@ -6,8 +6,8 @@ import { SharedLineup } from "@/components/share/SharedLineup";
 import type { SharedResult } from "@/lib/game/snapshot";
 
 // 보기 링크 화면: get_shared_game 결과 상태별로 그린다
-export function SharedGameView({ shared }: { shared: SharedResult }) {
-  if (shared.kind === "ok") return <SharedLineup teamName={shared.teamName} snapshot={shared.snapshot} />;
+export function SharedGameView({ token, shared }: { token: string; shared: SharedResult }) {
+  if (shared.kind === "ok") return <SharedLineup token={token} teamName={shared.teamName} snapshot={shared.snapshot} />;
   if (shared.kind === "closed") return <Notice title="운영자가 공유를 종료했어요" />;
   if (shared.kind === "unpublished") return <Notice title="아직 게시된 라인업이 없어요" body="운영자가 게시하면 이 링크에서 볼 수 있어요." />;
   if (shared.kind === "error") return <Notice title="잠시 연결이 어려워요" body="잠시 후 다시 열어주세요" retry />;

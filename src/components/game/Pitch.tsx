@@ -28,6 +28,8 @@ type Props = {
   editable: boolean;
   onMove?: (attendeeId: string, x: number, d: number) => void;
   onTap?: (attendeeId: string) => void;
+  // 보기 화면에서 고른 "나". 그 선수에 "나" 글자 배지와 굵은 테두리를 붙인다(색만으로 구분하지 않는다)
+  meId?: string;
 };
 
 // 이 거리(px)보다 많이 움직여야 드래그로 본다. 그 이하는 탭
@@ -44,7 +46,7 @@ function yRange(side: Side): [number, number] {
 type DragStart = { id: string; side: Side; pointerId: number; sx: number; sy: number; rect: DOMRect; moved: boolean; x: number; y: number };
 
 // 라인업 경기장. 데이터는 props로만 받는다(보기 화면이 editable=false로 재사용한다)
-export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap }: Props) {
+export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap, meId }: Props) {
   const pitchRef = useRef<HTMLDivElement>(null);
   const start = useRef<DragStart | null>(null);
   // 드래그 직후 브라우저가 보내는 click을 탭으로 처리하지 않기 위한 표시
@@ -153,11 +155,14 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
           const left = dragging ? drag.x : t.x;
           const top = dragging ? drag.y : toTop(t.d, side);
           const bg = TEAM_COLORS[t.label];
-          const name = `${t.name}, ${t.label}팀${t.pos ? `, ${t.pos}` : ""}`;
+          const me = t.attendeeId === meId;
+          const name = `${t.name}${me ? "(나)" : ""}, ${t.label}팀${t.pos ? `, ${t.pos}` : ""}`;
           const body = (
             <>
               <span
-                className={`relative flex items-center justify-center rounded-full border-2 border-white/35 font-black shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-transform ${
+                className={`relative flex items-center justify-center rounded-full font-black shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-transform ${
+                  me ? "border-[3px] border-lime outline-2 outline-offset-1 outline-bg" : "border-2 border-white/35"
+                } ${
                   small ? "h-[26px] w-[26px] text-[8px]" : "h-[34px] w-[34px] text-[10px]"
                 } ${dragging ? "scale-[1.15]" : ""}`}
                 style={{ backgroundColor: bg, color: textOn(bg) }}
@@ -170,9 +175,14 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
                 >
                   {t.label}
                 </span>
+                {me && (
+                  <span className="absolute -left-[9px] -top-[7px] flex h-4 items-center justify-center rounded-full border border-bg bg-lime px-[5px] text-[9px] font-black leading-none text-bg">
+                    나
+                  </span>
+                )}
               </span>
               <span
-                className={`max-w-[76px] truncate font-bold text-text [text-shadow:0_1px_3px_#000] ${
+                className={`max-w-[76px] truncate text-text [text-shadow:0_1px_3px_#000] ${me ? "font-black" : "font-bold"} ${
                   small ? "text-[9px]" : "text-[11px]"
                 }`}
               >
@@ -184,7 +194,13 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
           if (!interactive) {
             // 읽기 전용: 누를 수 없는 요소. 화면 읽기에는 "이름, A팀, 포지션"을 글로 준다
             return (
-              <div key={t.attendeeId} data-attendee={t.attendeeId} className={`${place} z-[3]`} style={{ left: `${left}%`, top: `${top}%` }}>
+              <div
+                key={t.attendeeId}
+                data-attendee={t.attendeeId}
+                data-me={me ? "true" : undefined}
+                className={`${place} ${me ? "z-[4]" : "z-[3]"}`}
+                style={{ left: `${left}%`, top: `${top}%` }}
+              >
                 <span className="sr-only">{name}</span>
                 <span aria-hidden="true" className="contents">
                   {body}
@@ -218,13 +234,19 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
         <div role="group" aria-label="벤치" className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-sub">
           <span className="mr-0.5 font-bold">벤치</span>
           {bench.map((t) => {
+            const me = t.attendeeId === meId;
             const chip = (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card2 py-[5px] pl-1.5 pr-2.5 text-[12px] font-bold text-text">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full bg-card2 py-[5px] pl-1.5 pr-2.5 text-[12px] font-bold text-text ${
+                  me ? "border-[3px] border-lime py-[3px]" : "border border-line"
+                }`}
+              >
                 <TeamBadge label={t.label} />
                 {t.name}
+                {me && <span className="rounded-full bg-lime px-1.5 text-[10px] font-black text-bg">나</span>}
               </span>
             );
-            const name = `${t.name}, ${t.label}팀, 벤치`;
+            const name = `${t.name}${me ? "(나)" : ""}, ${t.label}팀, 벤치`;
             if (!interactive) {
               return (
                 <div key={t.attendeeId} data-attendee={t.attendeeId} className="flex min-h-11 items-center">

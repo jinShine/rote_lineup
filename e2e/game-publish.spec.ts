@@ -56,7 +56,7 @@ test("게시 → 공유 화면 → 로그인 없는 보기 링크. 게시 뒤 �
   const anon = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const view = await anon.newPage();
   await view.goto(viewUrl);
-  await expect(view.getByText("게시 FC")).toBeVisible();
+  await expect(view.getByText("게시 FC", { exact: true })).toBeVisible();
   await expect(view.getByText("상암 B구장 · 풋살 5대5 · 2팀")).toBeVisible();
   await expect(viewToken(view, fieldA.name)).toBeVisible();
   await expect(viewBench(view, benchA.name)).toBeVisible();

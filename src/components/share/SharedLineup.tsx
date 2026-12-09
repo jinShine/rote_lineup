@@ -1,31 +1,62 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pitch, type PitchToken } from "@/components/game/Pitch";
 import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
 import { TeamViewToggle } from "@/components/game/TeamViewToggle";
+import { WhoAmISheet } from "@/components/share/WhoAmISheet";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { isBigFormat } from "@/lib/game/formats";
 import { formatGameDate } from "@/lib/game/datetime";
 import { periodLabel } from "@/lib/game/periods";
 import type { SharedSnapshot } from "@/lib/game/snapshot";
+import { findMe, saveMe, useStoredMe } from "@/lib/game/whoAmI";
 import type { TeamLabel } from "@/lib/teamColors";
 
 const SPORT_LABEL = { futsal: "풋살", soccer: "축구" } as const;
 
 // 보기 링크(/s/{token}) 본문. 게시본 스냅샷만 받아 읽기 전용으로 그린다(데이터를 직접 읽지 않는다)
-export function SharedLineup({ teamName, snapshot }: { teamName: string; snapshot: SharedSnapshot }) {
+export function SharedLineup({ token, teamName, snapshot }: { token: string; teamName: string; snapshot: SharedSnapshot }) {
   const { game } = snapshot;
   const matches = [...snapshot.matches].sort((a, b) => a.order - b.order);
-  const [cur, setCur] = useState(0);
-  // 9인 이상 보기 선택. null이면 홈 팀
+  // 저장된 "나"(이름). 새 스냅샷에 그 이름이 없으면 없는 것으로 본다
+  const stored = useStoredMe(token);
+  const me = findMe(snapshot, stored);
+  const [picking, setPicking] = useState(false);
+  // 직접 고른 쿼터. null이면 내 첫 출전 쿼터(없으면 첫 쿼터)
+  const [picked, setPicked] = useState<number | null>(null);
+  // 9인 이상 보기 선택. null이면 내 팀(그 쿼터에 뛰면) 또는 홈 팀
   const [viewPref, setViewPref] = useState<"all" | TeamLabel | null>(null);
 
+  // 다시 추첨 등으로 저장된 이름이 사라졌으면 조용히 해제한다
+  useEffect(() => {
+    if (stored !== null && me === null) saveMe(token, null);
+  }, [stored, me, token]);
+
+  const cur = Math.min(picked ?? me?.periods[0]?.index ?? 0, Math.max(0, matches.length - 1));
   const quarters: QuarterMatch[] = matches.map((m, i) => ({ id: `q${i}`, home: m.home, away: m.away }));
   const match = matches[cur];
   const big = isBigFormat(game.format);
+  const mine = me && match && (me.side === match.home || me.side === match.away) ? me.side : null;
   const view: "all" | TeamLabel =
-    !big || !match ? "all" : viewPref && (viewPref === "all" || viewPref === match.home || viewPref === match.away) ? viewPref : match.home;
+    !big || !match
+      ? "all"
+      : viewPref && (viewPref === "all" || viewPref === match.home || viewPref === match.away)
+        ? viewPref
+        : (mine ?? match.home);
+
+  const goTo = (i: number) => {
+    setPicked(i);
+    setViewPref(null);
+  };
+
+  const pick = (name: string) => {
+    saveMe(token, name);
+    setPicking(false);
+    // 고르면 내가 처음 뛰는 쿼터로 이동한다(뛰는 쿼터가 없으면 그대로)
+    const first = findMe(snapshot, name)?.periods[0]?.index;
+    if (first !== undefined) goTo(first);
+  };
 
   const people = new Map(snapshot.attendees.map((a) => [a.key, a]));
   const tokens: PitchToken[] = (match?.slots ?? []).flatMap((s) => {
@@ -41,19 +72,70 @@ export function SharedLineup({ teamName, snapshot }: { teamName: string; snapsho
     <>
       <header className="sticky top-0 z-[5] flex min-h-[52px] items-center bg-bg px-[18px] pb-2.5 pt-2">
         <p className="m-0 flex-1 truncate text-[13px] font-bold text-sub">{teamName}</p>
+        {!me && (
+          <button
+            type="button"
+            onClick={() => setPicking(true)}
+            className="-mr-1 flex min-h-11 shrink-0 items-center rounded-full border border-lime/50 bg-lime-dim px-4 text-[13px] font-extrabold text-lime"
+          >
+            나는 누구?
+          </button>
+        )}
       </header>
       <div className="flex-1 px-[18px] pb-[calc(30px+env(safe-area-inset-bottom))]">
         <h1 className="m-0 text-[22px] font-extrabold tracking-[-0.5px]">{formatGameDate(game.starts_at)}</h1>
         <p className="mb-3.5 mt-1 text-[13px] text-sub">{summary}</p>
 
+        {me && (
+          <section aria-label="내 출전" className="mb-3.5 rounded-2xl border border-line bg-card px-3.5 pb-3 pt-2.5">
+            <div className="flex items-center gap-2">
+              <TeamBadge label={me.side} />
+              <span className="min-w-0 truncate text-[15px] font-extrabold">{me.name}</span>
+              <span className="shrink-0 rounded-full bg-lime px-1.5 py-px text-[11px] font-black text-bg">나</span>
+              <span className="flex-1" />
+              <button
+                type="button"
+                onClick={() => setPicking(true)}
+                className="-mr-2 flex min-h-11 shrink-0 items-center px-2 text-[13px] font-bold text-sub underline underline-offset-4"
+              >
+                바꾸기
+              </button>
+            </div>
+            {/* 하프 경기는 하프 단위로 센다(periodCount의 "N하프"와 같은 말) */}
+            <p className="m-0 text-[13px] font-bold">
+              내 출전 {me.periods.length}
+              {game.period_mode === "half" ? "하프" : "쿼터"}
+            </p>
+            {me.periods.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {me.periods.map((p) => {
+                  const on = p.index === cur;
+                  return (
+                    <button
+                      key={p.index}
+                      type="button"
+                      aria-current={on ? "true" : undefined}
+                      onClick={() => goTo(p.index)}
+                      // 6쿼터도 한 줄에 들어가게 쿼터 위·포지션 아래 두 줄로 좁게 그린다
+                      className={`flex min-h-11 min-w-12 flex-col items-center justify-center rounded-xl border px-2 py-1 text-[13px] font-extrabold leading-tight ${
+                        on ? "border-text bg-text text-bg" : "border-line bg-card2 text-text"
+                      }`}
+                    >
+                      {periodLabel(game.period_mode, p.index, matches.length)}
+                      {p.pos && <span className={`text-[10px] font-bold ${on ? "text-bg/70" : "text-sub"}`}>{p.pos}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
         <QuarterBar
           matches={quarters}
           current={cur}
           periodMode={game.period_mode}
-          onSelect={(i) => {
-            setCur(i);
-            setViewPref(null);
-          }}
+          onSelect={goTo}
         />
 
         {match && (
@@ -74,12 +156,13 @@ export function SharedLineup({ teamName, snapshot }: { teamName: string; snapsho
 
             {big && <TeamViewToggle home={match.home} away={match.away} value={view} onChange={setViewPref} />}
 
-            <Pitch sport={game.sport} view={view} home={match.home} away={match.away} tokens={tokens} editable={false} />
+            <Pitch sport={game.sport} view={view} home={match.home} away={match.away} tokens={tokens} editable={false} meId={me?.key} />
           </>
         )}
 
         <p className="mt-6 text-center text-xs text-sub">광고 없음</p>
       </div>
+      {picking && <WhoAmISheet attendees={snapshot.attendees} current={me?.name ?? null} onPick={pick} onClose={() => setPicking(false)} />}
     </>
   );
 }
