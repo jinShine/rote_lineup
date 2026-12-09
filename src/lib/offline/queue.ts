@@ -5,6 +5,8 @@ import { isStale, type Versioned } from "@/lib/game/lineupVersions";
 // - 작업마다 client_op_id를 붙인다. 서버는 이미 반영한 id를 다시 받으면 아무것도 하지 않고 성공으로 돌려준다.
 // - FIFO로 하나씩 보낸다. 실제 전송(send)은 useLineupVersions의 enqueue 줄을 타므로 다른 라인업 쓰기와도 한 줄이다.
 // - 아직 한 번도 보내지 않은 같은 쿼터 작업에는 새 변경을 합친다(행 값이 절대값이라 합쳐도 결과가 같다).
+//   합칠 때마다 client_op_id를 새로 받는다: 같은 경기를 연 다른 탭이 옛 내용을 옛 id로 이미 보냈을 수 있어,
+//   같은 id로 보내면 서버가 "이미 반영"으로 받고 합친 변경이 버려진다. 새 id면 최악이어도 stale로 알린다.
 //   한 번이라도 보낸 작업(sent)에는 합치지 않는다: 서버에 반영됐는데 응답만 잃었을 수 있어, 같은 id로 다시 보내면
 //   합친 변경이 버려진다. 그 뒤의 변경은 새 작업이 되고, 앞 작업이 성공하면 advance로 version을 따라 올린다.
 // - version은 "이 변경이 바탕으로 한 쿼터 version"이고 저장소에 함께 남는다. 다시 열었을 때 그사이 다른 사람이
@@ -27,6 +29,8 @@ export interface QueueStore {
   load(gameId: string): Promise<QueuedSave[]>;
   put(op: QueuedSave): Promise<void>;
   remove(clientOpId: string): Promise<void>;
+  // 모든 작업을 지운다(깨진 저장소를 버릴 때)
+  clear?(): Promise<void>;
 }
 
 export type SaveResult = Versioned<{ draftRev: number; version: number }>;
@@ -76,6 +80,10 @@ export class SaveQueue {
   private running: Promise<void> | null = null;
   private writes: Promise<unknown> = Promise.resolve();
   private lastFailed = false;
+  // 보내다 실패한(네트워크·일시적 거부) 작업 id
+  private failedIds = new Set<string>();
+  // 불러오는 중이면 끝날 때까지 보내지 않는다(불러온 옛 작업을 새 작업보다 먼저 보내기 위해)
+  private restoring: Promise<unknown> | null = null;
 
   constructor(private readonly o: Options) {}
 
@@ -89,20 +97,27 @@ export class SaveQueue {
   get failed() {
     return this.lastFailed;
   }
+  // 보내다 실패한 작업 수(배지 "재시도 · 실패 n건")
+  get failedCount() {
+    return this.ops.filter((op) => this.failedIds.has(op.clientOpId)).length;
+  }
   list(): readonly QueuedSave[] {
     return this.ops;
   }
 
-  // 새 변경을 넣는다. 아직 보내지 않은 같은 쿼터 작업이 있으면 합치고 그 작업을 돌려준다.
+  // 새 변경을 넣는다. 아직 보내지 않은 같은 쿼터 작업이 있으면 합치고(새 id) 그 작업과 바뀌기 전 id(replaced)를 돌려준다.
   // version: 지금 화면이 아는 그 쿼터 version(새 작업일 때만 쓴다)
-  add(matchId: string, rows: Slot[], version: number): QueuedSave {
+  add(matchId: string, rows: Slot[], version: number): { op: QueuedSave; replaced?: string } {
     // 보내는 중인 작업은 보내기 직전에 sent가 켜지므로 합쳐지지 않는다
     const pending = this.ops.find((op) => op.matchId === matchId && !op.sent);
     if (pending) {
+      const replaced = pending.clientOpId;
       pending.slots = mergeRows(pending.slots, rows);
+      pending.clientOpId = (this.o.newId ?? newClientOpId)();
+      this.write(() => this.o.store.remove(replaced));
       this.persist(pending);
       this.changed();
-      return pending;
+      return { op: pending, replaced };
     }
     const op: QueuedSave = {
       clientOpId: (this.o.newId ?? newClientOpId)(),
@@ -116,7 +131,7 @@ export class SaveQueue {
     this.ops.push(op);
     this.persist(op);
     this.changed();
-    return op;
+    return { op };
   }
 
   // 내 쓰기가 그 쿼터 version을 from → to로 올렸다. from을 바탕으로 한 작업만 따라 올린다
@@ -130,8 +145,18 @@ export class SaveQueue {
     }
   }
 
-  // 저장소에 남은 이 경기 작업 중 아직 큐에 없는 것을 불러와 뒤에 붙인다(만든 순서대로)
-  async restore(): Promise<QueuedSave[]> {
+  // 저장소에 남은 이 경기 작업 중 아직 큐에 없는 것을 불러온다(만든 순서대로).
+  // 이 화면에서 만든 작업보다 옛것이므로 아직 보내지 않은 작업들 앞에 넣는다. 불러오는 동안 flush는 기다린다
+  restore(): Promise<QueuedSave[]> {
+    const p = this.load();
+    this.restoring = p;
+    void p.finally(() => {
+      if (this.restoring === p) this.restoring = null;
+    });
+    return p;
+  }
+
+  private async load(): Promise<QueuedSave[]> {
     let saved: QueuedSave[];
     try {
       saved = await this.o.store.load(this.o.gameId);
@@ -143,7 +168,8 @@ export class SaveQueue {
       .filter((op) => op.gameId === this.o.gameId && !known.has(op.clientOpId))
       .sort((a, b) => a.createdAt - b.createdAt);
     if (fresh.length > 0) {
-      this.ops.push(...fresh);
+      const at = this.ops.findIndex((op) => !op.sent);
+      this.ops.splice(at < 0 ? this.ops.length : at, 0, ...fresh);
       this.changed();
     }
     return fresh;
@@ -166,6 +192,7 @@ export class SaveQueue {
   }
 
   private async drain() {
+    if (this.restoring) await this.restoring;
     this.lastFailed = false;
     while (this.ops.length > 0) {
       if (!this.o.isOnline()) return;
@@ -182,14 +209,17 @@ export class SaveQueue {
       } catch {
         // 전달 실패(네트워크): 남겨 두고 멈춘다
         this.lastFailed = true;
+        this.failedIds.add(op.clientOpId);
         return;
       }
+      this.failedIds.delete(op.clientOpId);
       if (res.ok) {
         this.drop(op);
         this.advance(op.matchId, op.version, res.data.version);
         this.o.onSettled({ kind: "saved", op, res });
       } else if (RETRYABLE.has(res.reason)) {
         this.lastFailed = true;
+        this.failedIds.add(op.clientOpId);
         return;
       } else {
         this.drop(op);
@@ -234,6 +264,9 @@ export function memoryStore(): QueueStore {
     remove: async (id) => {
       map.delete(id);
     },
+    clear: async () => {
+      map.clear();
+    },
   };
 }
 
@@ -270,10 +303,15 @@ function idbStore(factory: IDBFactory): QueueStore {
     remove: async (id) => {
       await run("readwrite", (s) => s.delete(id));
     },
+    clear: async () => {
+      await run("readwrite", (s) => s.clear());
+    },
   };
 }
 
-// 저장소가 한 번이라도 실패하면(사생활 보호 모드·인앱 브라우저·용량) 조용히 메모리로 바꾼다
+// 저장소가 한 번이라도 실패하면(사생활 보호 모드·인앱 브라우저·용량) 조용히 메모리로 바꾼다.
+// 바꿀 때 옛 저장소의 작업은 지워 본다: 이후의 삭제가 옛 저장소에 닿지 않아, 다시 열 때 이미 끝난 작업을
+// 또 보내지 않게(지우지 못하면 그대로 둔다. 서버가 client_op_id로 한 번만 반영한다)
 export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryStore()): QueueStore {
   let broken = false;
   const call = async <T>(f: (s: QueueStore) => Promise<T>): Promise<T> => {
@@ -282,6 +320,11 @@ export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryS
         return await f(primary);
       } catch {
         broken = true;
+        try {
+          await primary.clear?.();
+        } catch {
+          // 지우지도 못하면 그대로 둔다
+        }
       }
     }
     return f(fallback);
@@ -290,6 +333,7 @@ export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryS
     load: (gameId) => call((s) => s.load(gameId)),
     put: (op) => call((s) => s.put(op)),
     remove: (id) => call((s) => s.remove(id)),
+    clear: () => call((s) => s.clear?.() ?? Promise.resolve()),
   };
 }
 

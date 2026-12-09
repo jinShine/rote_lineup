@@ -993,13 +993,14 @@ grant execute on function public.exclude_attendee(uuid, jsonb, int) to authentic
 --   * 검사 순서: 경기 잠금(멤버 확인) → client_op_id → version(stale) → 쓰기. 재전송이 stale이 되지 않는다.
 --   * 처음 보는 client_op_id는 쓰기와 같은 트랜잭션에서 기록한다(stale 등으로 실패하면 기록도 없다).
 --     null이면 기록하지 않는다(이전 배치 복사는 큐를 거치지 않는다).
---   * 다른 경기에서 쓴 client_op_id면 invalid_input.
+--   * 다른 쿼터(다른 경기 포함)에서 쓴 client_op_id면 invalid_input.
 -- 보관: 경기를 지우면 함께 지워진다. 따로 정리하지 않는다(저장 한 번에 한 행. 필요해지면 오래된 행을 지우는 작업을 둔다).
 -- 오류(추가): invalid_input
 
 create table public.client_ops (
   client_op_id uuid primary key,
   game_id      uuid not null references public.games on delete cascade,
+  match_id     uuid not null references public.matches on delete cascade,
   -- 그 작업이 만든 쿼터 version(재전송에 돌려준다)
   version      int not null,
   created_at   timestamptz not null default now()
@@ -1024,8 +1025,8 @@ declare
   v_home    uuid;
   v_away    uuid;
   v_version int;
-  v_op_game uuid;
-  v_op_ver  int;
+  v_op_match uuid;
+  v_op_ver   int;
 begin
   if auth.uid() is null then
     raise exception 'not_authenticated';
@@ -1038,10 +1039,10 @@ begin
 
   -- 이미 반영된 작업(응답을 잃은 재전송)은 version 검사 전에 성공으로 돌려준다
   if p_client_op_id is not null then
-    select o.game_id, o.version into v_op_game, v_op_ver
+    select o.match_id, o.version into v_op_match, v_op_ver
       from public.client_ops o where o.client_op_id = p_client_op_id;
-    if v_op_game is not null then
-      if v_op_game <> v_game then
+    if v_op_match is not null then
+      if v_op_match <> p_match then
         raise exception 'invalid_input';
       end if;
       return v_op_ver;
@@ -1079,7 +1080,8 @@ begin
   returning m.version into v_version;
 
   if p_client_op_id is not null then
-    insert into public.client_ops (client_op_id, game_id, version) values (p_client_op_id, v_game, v_version);
+    insert into public.client_ops (client_op_id, game_id, match_id, version)
+      values (p_client_op_id, v_game, p_match, v_version);
   end if;
 
   perform public.bump_game(v_game);

@@ -2,12 +2,13 @@
 --   * 같은 client_op_id가 이미 반영됐으면 아무것도 하지 않고 그 작업이 만든 version을 돌려준다(성공).
 --     검사는 경기 잠금 뒤, version 검사 전에 한다(첫 시도가 반영됐는데 응답만 잃은 재전송이 stale이 되지 않게).
 --   * 없으면 처리하고 client_ops에 같은 트랜잭션으로 기록한다. null이면 기록하지 않는다(복사 경로).
+--   * 다른 쿼터(경기)에서 쓴 client_op_id면 invalid_input.
 --   * client_ops는 RLS on, 정책·권한 없음(RPC로만).
 -- owner·member가 같은 모임, outsider는 다른 사람. 경기 G(2팀, 쿼터 2개, 추첨됨)
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(24);
+select plan(26);
 
 insert into auth.users (id, email) values
   ('cdcdcdcd-0000-0000-0000-000000000001', 'q-owner@test.local'),
@@ -130,13 +131,17 @@ select throws_ok(
 );
 reset role;
 select is(
-  (select array_agg(client_op_id::text order by client_op_id) from public.client_ops),
+  (select array_agg(client_op_id::text order by client_op_id) from public.client_ops where game_id = current_setting('t.g')::uuid),
   array['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'],
   'client_ops에는 반영된 작업만 남는다(stale은 기록되지 않음)'
 );
 select is(
   (select array[game_id::text, version::text] from public.client_ops where client_op_id = '11111111-1111-4111-8111-111111111111'),
   array[current_setting('t.g'), '1'], 'client_ops는 경기와 그 작업이 만든 version을 기록한다'
+);
+select is(
+  (select match_id::text from public.client_ops where client_op_id = '11111111-1111-4111-8111-111111111111'),
+  current_setting('t.m0'), 'client_ops는 쿼터도 기록한다'
 );
 
 -- null이면 기록하지 않고 예전처럼 저장한다(복사 경로)
@@ -149,6 +154,10 @@ select is(
 select throws_ok(
   $$ select public.save_slots(current_setting('t.x0')::uuid, current_setting('t.gk2')::jsonb, 0, '11111111-1111-4111-8111-111111111111') $$,
   'P0001', 'invalid_input', '다른 경기에서 쓴 client_op_id는 거부한다'
+);
+select throws_ok(
+  $$ select public.save_slots(current_setting('t.m1')::uuid, current_setting('t.gk')::jsonb, 1, '11111111-1111-4111-8111-111111111111') $$,
+  'P0001', 'invalid_input', '같은 경기라도 다른 쿼터에서 쓴 client_op_id는 거부한다'
 );
 
 -- 멤버가 아니면 잠금에서 막힌다(이미 있는 client_op_id로 version을 알아낼 수 없다)
@@ -165,7 +174,7 @@ select throws_ok(
 -- 경기를 지우면 기록도 지워진다
 reset role;
 delete from public.games where id = current_setting('t.g')::uuid;
-select is((select count(*)::int from public.client_ops), 0, '경기를 지우면 client_ops도 지워진다');
+select is((select count(*)::int from public.client_ops where game_id = current_setting('t.g')::uuid), 0, '경기를 지우면 client_ops도 지워진다');
 
 select * from finish();
 rollback;

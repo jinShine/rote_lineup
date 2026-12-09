@@ -202,6 +202,83 @@ describe("SaveQueue 순서·중복·실패", () => {
   });
 });
 
+describe("SaveQueue 탭 둘·복원 순서·실패 수 (fix round 1)", () => {
+  it("합칠 때마다 client_op_id를 새로 받는다(다른 탭이 옛 id로 보낸 뒤 합친 변경이 '이미 반영'으로 버려지지 않는다)", async () => {
+    const store = memoryStore();
+    const server = fakeServer();
+    server.state.online = false;
+    const a = makeQueue(server, { store });
+    a.q.add("m0", [row("a1", 10)], 0);
+    await a.q.flush();
+    await a.q.idle();
+    // 탭 B가 같은 경기를 열어 A의 작업 X를 불러온다
+    const b = makeQueue(server, { store });
+    const [x] = await b.q.restore();
+    // A는 끊긴 채 같은 쿼터를 또 고친다 → X에 합치되 새 id(X')
+    const { op: merged, replaced } = a.q.add("m0", [row("a2", 20)], 0);
+    expect(replaced).toBe(x.clientOpId);
+    expect(merged.clientOpId).not.toBe(x.clientOpId);
+    await a.q.idle();
+    expect((await store.load("g1")).map((o) => o.clientOpId)).toEqual([merged.clientOpId]);
+
+    // 다시 연결: B가 옛 X를 먼저 보내고, A의 X'는 "이미 반영"이 아니라 stale로 알린다(말없이 버려지지 않는다)
+    server.state.online = true;
+    await b.q.flush();
+    await a.q.flush();
+    expect(b.settled.map((s) => s.kind)).toEqual(["saved"]);
+    expect(a.settled).toHaveLength(1);
+    expect(a.settled[0]).toMatchObject({ kind: "rejected", res: { reason: "stale" } });
+    expect(a.settled[0].op.slots.map((r) => r.attendeeId)).toEqual(["a1", "a2"]);
+  });
+
+  it("불러온 작업은 이 화면에서 새로 만든(아직 안 보낸) 작업보다 먼저 보낸다. 불러오는 동안은 보내지 않는다", async () => {
+    const store = memoryStore();
+    const server = fakeServer();
+    await store.put({ clientOpId: "old", gameId: "g1", matchId: "m0", slots: [row("a1", 10)], version: 0, createdAt: 1, sent: false });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slow: QueueStore = { ...store, load: async (g) => (await gate, store.load(g)) };
+    const { q } = makeQueue(server, { store: slow });
+    const restoring = q.restore();
+    q.add("m1", [row("b1", 20)], 0);
+    const flushing = q.flush();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(server.calls).toHaveLength(0);
+    release();
+    await restoring;
+    await flushing;
+    expect(server.calls.map((c) => c.clientOpId)[0]).toBe("old");
+    expect(server.calls).toHaveLength(2);
+  });
+
+  it("failedCount는 보내다 실패한 작업 수다(뒤에서 기다리는 작업은 세지 않는다)", async () => {
+    const server = fakeServer();
+    const { q } = makeQueue(server, { online: () => true });
+    server.state.online = false;
+    q.add("m0", [row("a1", 10)], 0);
+    q.add("m1", [row("b1", 10)], 0);
+    await q.flush();
+    expect(q.size).toBe(2);
+    expect(q.failedCount).toBe(1);
+    server.state.online = true;
+    await q.flush();
+    expect(q.failedCount).toBe(0);
+  });
+
+  it("저장소가 깨져 메모리로 바꿀 때 옛 저장소의 작업을 지워 본다(다시 열 때 유령 재전송 방지)", async () => {
+    const clear = vi.fn(async () => {});
+    const broken: QueueStore = {
+      load: async () => [],
+      put: () => Promise.reject(new Error("QuotaExceededError")),
+      remove: async () => {},
+      clear,
+    };
+    const store = guardedStore(broken);
+    await store.put({ clientOpId: "z", gameId: "g1", matchId: "m0", slots: [], version: 0, createdAt: 1, sent: false });
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("SaveQueue 저장소(다시 열어도 남는다)", () => {
   it("남은 작업은 저장소에 남고, 새 큐가 restore로 불러와 같은 client_op_id로 보낸다", async () => {
     const store = memoryStore();
