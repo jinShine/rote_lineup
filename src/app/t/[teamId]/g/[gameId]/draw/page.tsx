@@ -16,20 +16,23 @@ import type { TeamLabel } from "@/lib/teamColors";
 import { UUID_RE } from "@/lib/validate";
 
 type Params = Promise<{ teamId: string; gameId: string }>;
+type SearchParams = Promise<{ from?: string }>;
 
-export default function DrawPage({ params }: { params: Params }) {
+export default function DrawPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
       <Suspense fallback={<PageSkeleton />}>
-        <Draw params={params} />
+        <Draw params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function Draw({ params }: { params: Params }) {
+async function Draw({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   await connection();
   const { teamId, gameId } = await params;
+  // 경기 설정의 [🎲 팀 다시 추첨]으로 왔으면 [뒤로]는 설정으로 돌아간다
+  const fromSettings = (await searchParams).from === "settings";
   const me = await getMembership(teamId);
   if (!me) redirect("/");
   if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
@@ -58,7 +61,8 @@ async function Draw({ params }: { params: Params }) {
   const rows = attendeeRows ?? [];
   const attendees = rows.map((a) => ({ id: a.id, name: a.name_snapshot, bundle: (a.bundle_no as number | null) ?? null }));
   const attendHref = `/t/${teamId}/g/${gameId}/attend`;
-  const header = <Header title="팀 추첨" backHref={attendHref} right={formatGameDateShort(game.starts_at)} />;
+  const backHref = fromSettings ? `/t/${teamId}/g/${gameId}/settings` : attendHref;
+  const header = <Header title="팀 추첨" backHref={backHref} right={formatGameDateShort(game.starts_at)} />;
 
   // 참석자가 팀 수 × 2명보다 적으면 추첨하지 않는다
   if (attendees.length < teamCount * 2) {

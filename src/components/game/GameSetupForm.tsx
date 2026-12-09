@@ -2,6 +2,7 @@
 
 import { reasonCopy } from "@/lib/reason-copy";
 import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { TeamBadge } from "@/components/ui/TeamBadge";
@@ -321,6 +322,20 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
             <div className="mt-1.5 text-xs font-bold text-warn">⚠ 한 사이클(3쿼터)이 안 들어가서 팀별 출전 횟수가 달라요</div>
           )}
         </div>
+
+        {edit && locked && (
+          <>
+            <Label>팀 추첨</Label>
+            {/* 추첨 화면의 확정된 팀과 [다시 추첨]·확인 시트로 간다. 추첨 화면 [뒤로]는 여기로 돌아온다 */}
+            <Link
+              href={`/t/${teamId}/g/${edit.gameId}/draw?from=settings`}
+              className="flex h-[54px] w-full items-center justify-center gap-2 rounded-2xl border border-line bg-card2 text-base font-extrabold transition-transform active:scale-[0.98]"
+            >
+              🎲 팀 다시 추첨
+            </Link>
+            <p className="mt-1.5 break-keep text-xs text-sub">지금 참석자로 팀을 다시 나눠요. 라인업 배치는 새로 만들어져요</p>
+          </>
+        )}
 
         {error && (
           <p role="alert" className="mt-4 text-[13px] font-bold text-danger">
