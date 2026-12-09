@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Activity } from "react";
 import { QuarterBar } from "@/components/game/QuarterBar";
 
 const matches = [
@@ -104,5 +105,56 @@ describe("QuarterBar 가로 넘침", () => {
     expect(nav.scrollLeft).toBe(0);
     expect(into).not.toHaveBeenCalled();
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+  });
+
+  // 재현(e2e): 1Q를 고른 채 바를 오른쪽 끝까지 밀어 [추가]를 눌렀는데 끊겨서 추가되지 않았다 →
+  // 다시 연결된 뒤 1Q는 그대로 두고 다른 쿼터 순서만 바꾸면 고른 칩 번호·개수가 그대로라 바가 돌아오지 않았다
+  it("고른 번호·개수가 그대로여도 쿼터 목록(순서)이 바뀌면 고른 칩을 다시 보인다", () => {
+    const { rerender } = render(<QuarterBar matches={six} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
+    // 사용자가 바를 오른쪽 끝으로 민다
+    nav.scrollLeft = 184;
+    fireEvent.scroll(nav);
+    const reordered = [six[0], six[2], six[1], ...six.slice(3)];
+    rerender(<QuarterBar matches={reordered} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    expect(nav.scrollLeft).toBe(0);
+  });
+
+  it("같은 목록으로 다시 그려지기만 하면 사용자가 민 위치를 건드리지 않는다", () => {
+    const { rerender } = render(<QuarterBar matches={six} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
+    nav.scrollLeft = 184;
+    rerender(<QuarterBar matches={six.map((m) => ({ ...m }))} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} adding />);
+    expect(nav.scrollLeft).toBe(184);
+  });
+
+  it("바 폭이 바뀌면(회전·창 크기) 고른 칩을 다시 보인다. 폭이 그대로인 resize는 무시한다", () => {
+    render(<QuarterBar matches={six} current={5} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
+    expect(nav.scrollLeft).toBe(396 + 18 - 300);
+    // 폭은 그대로(주소창 접힘 등): 사용자가 민 위치 유지
+    nav.scrollLeft = 0;
+    fireEvent(window, new Event("resize"));
+    expect(nav.scrollLeft).toBe(0);
+    // 폭이 200으로 줄면 6Q가 다시 보이게
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "NAV" ? 200 : 0;
+    });
+    fireEvent(window, new Event("resize"));
+    expect(nav.scrollLeft).toBe(396 + 18 - 200);
+  });
+
+  it("<Activity>로 숨겼다 다시 보이면 고른 칩을 다시 보인다", () => {
+    const bar = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <QuarterBar matches={six} current={5} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />
+      </Activity>
+    );
+    const { rerender } = render(bar("visible"));
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록", hidden: true });
+    rerender(bar("hidden"));
+    nav.scrollLeft = 0;
+    rerender(bar("visible"));
+    expect(nav.scrollLeft).toBe(396 + 18 - 300);
   });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import type { PeriodMode } from "@/lib/game/formats";
 import { periodLabel } from "@/lib/game/periods";
@@ -35,9 +35,9 @@ export function QuarterBar({ matches, current, periodMode, onSelect, onAdd, addi
     if (nav) setMore(nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1);
   };
 
-  // 선택된 칩(새로 추가된 칩 포함)이 보이도록 바만 가로로 스크롤한다.
+  // 선택된 칩이 보이도록 바만 가로로 스크롤한다.
   // scrollIntoView는 페이지까지 세로로 움직일 수 있어 쓰지 않는다
-  useEffect(() => {
+  const reveal = () => {
     const nav = navRef.current;
     const chip = curRef.current;
     if (nav && chip) {
@@ -47,12 +47,27 @@ export function QuarterBar({ matches, current, periodMode, onSelect, onAdd, addi
       else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth;
     }
     measure();
-  }, [current, matches.length]);
+  };
 
-  // 화면 폭이 바뀌면 다시 잰다
+  // 고른 칩이 바뀔 때, 처음 그릴 때, <Activity>로 다시 보일 때(효과가 다시 붙는다),
+  // 쿼터 목록이 바뀔 때(추가·삭제·순서 바꾸기·서버 값 다시 맞추기). 고른 번호와 개수가 그대로인
+  // 순서 바꾸기도 잡으려고 id 순서를 키로 쓴다(같은 목록으로 다시 그려지기만 하면 사용자가 민 위치를 둔다)
+  const order = matches.map((m) => m.id).join(",");
+  useEffect(reveal, [current, order]);
+
+  // 바 폭이 바뀌면(회전·창 크기) 다시 보인다. 폭이 그대로인 resize(모바일 주소창 접힘 등)는
+  // 사용자가 민 위치를 건드리지 않는다
+  const width = useRef(0);
+  const onResize = useEffectEvent(() => {
+    const w = navRef.current?.clientWidth ?? 0;
+    if (w === width.current) return measure();
+    width.current = w;
+    reveal();
+  });
   useEffect(() => {
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    width.current = navRef.current?.clientWidth ?? 0;
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
   return (
