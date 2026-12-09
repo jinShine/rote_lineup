@@ -1,3 +1,4 @@
+import { POSITIONS } from "@/features/roster/positions";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_FORMAT,
@@ -35,5 +36,17 @@ describe("formats", () => {
     expect(canUseHalf("soccer", 2)).toBe(true);
     expect(canUseHalf("soccer", 3)).toBe(false);
     expect(canUseHalf("futsal", 2)).toBe(false);
+  });
+});
+
+describe("preset labels", () => {
+  it("모든 프리셋 라벨이 POSITIONS 목록에 있다", () => {
+    for (const sport of ["futsal", "soccer"] as Sport[]) {
+      for (const f of FORMATS[sport]) {
+        for (const slot of PRESETS[sport][f]) {
+          expect(POSITIONS[sport] as readonly string[]).toContain(slot.pos);
+        }
+      }
+    }
   });
 });
