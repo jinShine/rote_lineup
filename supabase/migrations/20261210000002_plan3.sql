@@ -1537,11 +1537,13 @@ begin
          x = excluded.x,
          d = excluded.d;
 
-  -- 한 팀 필드 선수는 경기 인원 이하(옛 화면의 행이 섞여 필드가 넘치는 것을 막는다). 넘치면 위 쓰기도 함께 취소된다
+  -- 한 팀 필드 선수는 경기 인원 이하(옛 화면의 행이 섞여 필드가 넘치는 것을 막는다). 넘치면 위 쓰기도 함께 취소된다.
+  -- 제외된 참석자의 남은 행(제외 기능 이전 데이터 등)은 화면·게시본에 나오지 않으므로 세지 않는다
   select g.format into v_format from public.games g where g.id = v_game;
   if exists (
     select 1 from public.placements p
-     where p.match_id = p_match and p.role = 'field'
+      join public.attendees t on t.id = p.attendee_id
+     where p.match_id = p_match and p.role = 'field' and t.excluded_at is null
      group by p.side_id having count(*) > v_format
   ) then
     raise exception 'invalid_slot';

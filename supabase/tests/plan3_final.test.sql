@@ -7,7 +7,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(17);
+select plan(18);
 
 insert into auth.users (id, email) values
   ('cdcdcdcd-0000-0000-0000-000000000001', 'f-owner@test.local');
@@ -183,6 +183,31 @@ select lives_ok(
   format($$ select public.save_slots(%L::uuid, %L::jsonb, %s) $$,
          current_setting('t.m0'), pg_temp.slot(current_setting('t.a4'), 'field'), pg_temp.mver()),
   '5인으로 바꾼 뒤에는 A팀 필드 5명 저장이 된다'
+);
+
+-- 제외자의 남은 행(제외 기능 이전 데이터·직접 수정)은 필드 인원에 세지 않는다
+reset role;
+do $$
+declare
+  v_g uuid := current_setting('t.g')::uuid;
+  v_a uuid := (select side_id from public.attendees where id = current_setting('t.a0')::uuid);
+  v_new uuid;
+begin
+  update public.placements set role = 'field'
+   where match_id = current_setting('t.m0')::uuid and attendee_id = current_setting('t.a0')::uuid;
+  update public.attendees set excluded_at = now() where id = current_setting('t.a0')::uuid;
+  insert into public.attendees (game_id, team_id, temp_name, name_snapshot, side_id, side_order)
+    values (v_g, current_setting('t.team')::uuid, 'a5', 'a5', v_a, 5) returning id into v_new;
+  insert into public.placements (match_id, side_id, attendee_id, role, position_label, x, d)
+    values (current_setting('t.m0')::uuid, v_a, v_new, 'bench', null, 0, 0);
+  perform set_config('t.a5', v_new::text, true);
+end $$;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"cdcdcdcd-0000-0000-0000-000000000001","role":"authenticated"}';
+select lives_ok(
+  format($$ select public.save_slots(%L::uuid, %L::jsonb, %s) $$,
+         current_setting('t.m0'), pg_temp.slot(current_setting('t.a5'), 'field'), pg_temp.mver()),
+  '제외자의 남은 필드 행이 있어도 남은 참석자 필드 5명 저장은 된다'
 );
 
 -- ───────── 마지막 참석자 제외 ─────────
