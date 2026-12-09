@@ -372,6 +372,8 @@ async function staleOf(supabase: Supa, target: { game: string } | { match: strin
   return { ok: false, reason: "stale", editor: g?.last_editor_name ?? null, version };
 }
 
+const STALE_UNKNOWN: Stale = { ok: false, reason: "stale", editor: null, version: null };
+
 async function readDraftRev(supabase: Supa, gameId: string | null | undefined): Promise<number> {
   if (!gameId) return 0;
   const { data: g } = await supabase.from("games").select("draft_rev").eq("id", gameId).maybeSingle();
@@ -458,7 +460,9 @@ export async function deleteMatch(matchId: string, gameVersion: number): Promise
   const { error } = await supabase.rpc("delete_match", { p_match: matchId, p_game_version: gameVersion });
   if (error) {
     const reason = rpcReason(error);
-    return reason === "stale" && m ? staleOf(supabase, { game: m.game_id }) : { ok: false, reason };
+    if (reason !== "stale") return { ok: false, reason };
+    // 기다리는 동안 쿼터가 지워졌으면 경기를 모른다: version 없이 알린다
+    return m ? staleOf(supabase, { game: m.game_id }) : STALE_UNKNOWN;
   }
   return { ok: true, data: { draftRev: await readDraftRev(supabase, m?.game_id), gameVersion: gameVersion + 1 } };
 }
@@ -517,7 +521,8 @@ export async function excludeAttendee(
   });
   if (error) {
     const reason = rpcReason(error);
-    return reason === "stale" && a ? staleOf(supabase, { game: a.game_id }) : { ok: false, reason };
+    if (reason !== "stale") return { ok: false, reason };
+    return a ? staleOf(supabase, { game: a.game_id }) : STALE_UNKNOWN;
   }
   // 제외자가 있던 쿼터는 version이 하나씩 올랐다
   const draftRev = await readDraftRev(supabase, a?.game_id);

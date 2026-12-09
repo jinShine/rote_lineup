@@ -331,6 +331,28 @@ describe("LineupEditor 동시 수정 충돌(낙관적 잠금 §9.10)", () => {
     expect(addMatch).toHaveBeenLastCalledWith("g1", 4);
   });
 
+  it("다른 작업이 진행 중일 때 [다시 적용]을 눌러도 버리지 않고 앞 작업이 끝난 뒤 보낸다", async () => {
+    addMatch
+      .mockResolvedValueOnce({ ok: false, reason: "stale", editor: "박서진", version: 4 })
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { match: { id: "m1", home: "A", away: "B" }, slots: [], draftRev: 6, gameVersion: 5 },
+      });
+    let finishCopy!: (v: unknown) => void;
+    copyPrevious.mockReturnValue(new Promise((r) => (finishCopy = r)));
+    const { user } = setup({ gameVersion: 3 });
+    await user.click(screen.getByRole("button", { name: /추가/ }));
+    const reapply = await screen.findByRole("button", { name: "다시 적용" });
+    // 복사가 저장 중(busy)인 동안 [다시 적용]
+    await user.click(screen.getByRole("button", { name: "⧉ 이전 배치 복사" }));
+    await user.click(reapply);
+    expect(addMatch).toHaveBeenCalledTimes(1);
+    await act(async () => finishCopy({ ok: false, reason: "nothing_to_copy" }));
+    expect(await screen.findByText("2Q를 추가했어요")).toBeInTheDocument();
+    expect(addMatch).toHaveBeenCalledTimes(2);
+    expect(addMatch).toHaveBeenLastCalledWith("g1", 4);
+  });
+
   it("이전 배치 복사는 쿼터 version을 보내고 성공하면 새 version을 쓴다", async () => {
     copyPrevious.mockResolvedValue({ ok: true, data: { slots: allField.m0, draftRev: 4, version: 7 } });
     saveSlots.mockResolvedValue({ ok: true, data: { draftRev: 5, version: 8 } });
