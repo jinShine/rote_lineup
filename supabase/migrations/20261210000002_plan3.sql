@@ -303,3 +303,42 @@ $$;
 
 -- 내부 헬퍼는 직접 부르지 못한다(다른 함수 안에서만 쓴다)
 revoke execute on function public.is_game_drawn(uuid) from public, anon, authenticated;
+
+-- ───────────────────────── RPC: reorder_matches (§9.6) ─────────────────────────
+-- 대진(쿼터) 순서를 바꾼다. p_match_ids는 이 경기 쿼터 id의 순열이어야 한다(아니면 invalid_order).
+-- 배치는 match_id에 붙어 있어 대진과 함께 움직인다. 라인업 화면 작업이라 추첨 뒤에도 된다.
+create function public.reorder_matches(p_game uuid, p_match_ids uuid[])
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.lock_game_for_member(p_game);
+
+  -- 순열 검사: 개수가 같고, null·중복이 없고, 모두 이 경기 쿼터다
+  if p_match_ids is null
+     or cardinality(p_match_ids) = 0
+     or array_position(p_match_ids, null) is not null
+     or cardinality(p_match_ids) <> (select count(distinct x) from unnest(p_match_ids) x)
+     or cardinality(p_match_ids) <> (select count(*) from public.matches m where m.game_id = p_game)
+     or exists (
+       select 1 from unnest(p_match_ids) x
+        where not exists (select 1 from public.matches m where m.id = x and m.game_id = p_game)
+     ) then
+    raise exception 'invalid_order';
+  end if;
+
+  -- matches_game_order_key는 지연 가능(문장 끝에 검사)이라 한 번의 update로 서로 바꿀 수 있다
+  update public.matches m
+     set order_index = o.idx - 1,
+         version = m.version + 1
+    from unnest(p_match_ids) with ordinality as o(id, idx)
+   where m.id = o.id and m.game_id = p_game;
+
+  perform public.bump_game(p_game);
+end;
+$$;
+
+revoke execute on function public.reorder_matches(uuid, uuid[]) from public, anon;
+grant execute on function public.reorder_matches(uuid, uuid[]) to authenticated;

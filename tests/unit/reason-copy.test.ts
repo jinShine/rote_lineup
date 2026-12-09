@@ -29,6 +29,10 @@ describe("reasonCopy", () => {
     expect(reasonCopy("already_drawn")).toBe("추첨 후에는 참석자를 바꾸려면 다시 추첨해야 해요");
   });
 
+  it("explains a stale match order", () => {
+    expect(reasonCopy("invalid_order")).toBe("쿼터가 바뀌었어요. 다시 확인해주세요");
+  });
+
   it("interpolates the name length", () => {
     expect(reasonCopy("invalid_name", { max: 12 })).toBe("이름은 1~12자로 적어주세요.");
   });

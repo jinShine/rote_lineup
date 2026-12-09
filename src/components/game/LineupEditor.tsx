@@ -9,13 +9,14 @@ import { Sheet } from "@/components/ui/Sheet";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
 import { Pitch, type PitchToken } from "@/components/game/Pitch";
+import { MatchOrderSheet } from "@/components/game/MatchOrderSheet";
 import { PlayerActionSheet, type SheetPlayer } from "@/components/game/PlayerActionSheet";
 import { PublishBar } from "@/components/game/PublishBar";
 import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
 import { SaveBadge, type SaveState } from "@/components/game/SaveBadge";
 import { SettingsLink } from "@/components/game/SettingsLink";
 import { TeamViewToggle } from "@/components/game/TeamViewToggle";
-import { addMatch, copyPrevious, deleteMatch, publishGame, saveSlots } from "@/features/games/actions";
+import { addMatch, copyPrevious, deleteMatch, publishGame, reorderMatches, saveSlots } from "@/features/games/actions";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
 import { dismissLineupHint, useLineupHintDismissed } from "@/lib/game/lineupHint";
 import { periodLabel, withObject } from "@/lib/game/periods";
@@ -80,6 +81,8 @@ export function LineupEditor(props: Props) {
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   // 경기장 아래 [🗑 {라벨} 삭제] → 삭제 확인 시트
   const [deleteOpen, setDeleteOpen] = useState(false);
+  // 경기장 아래 [⇅ 순서] → "대진 순서 바꾸기" 시트
+  const [orderOpen, setOrderOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [publishedRev, setPublishedRev] = useState(props.publishedRev);
   const [everPublished, setEverPublished] = useState(props.everPublished);
@@ -110,6 +113,7 @@ export function LineupEditor(props: Props) {
     // 열려 있던 시트는 옛 배치를 가리킬 수 있다
     setSheetFor(null);
     setDeleteOpen(false);
+    setOrderOpen(false);
   });
 
   // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 열려 있던 시트를 닫는다
@@ -117,6 +121,7 @@ export function LineupEditor(props: Props) {
     () => () => {
       setSheetFor(null);
       setDeleteOpen(false);
+      setOrderOpen(false);
     },
     [],
   );
@@ -129,6 +134,8 @@ export function LineupEditor(props: Props) {
     !big || !match ? "all" : viewPref && (viewPref === "all" || viewPref === match.home || viewPref === match.away) ? viewPref : match.home;
   const period = (i: number, total = matches.length) => periodLabel(periodMode, i, total);
   const unit = periodMode === "half" ? "하프" : "쿼터";
+  // 이 경기의 팀 라벨(세 팀이면 순서 시트가 쉬는 팀을 보여준다)
+  const teams = [...new Set<TeamLabel>([...attendees.map((a) => a.label), ...matches.flatMap((m) => [m.home, m.away])])].sort();
   const LAST_MATCH = `${unit}는 1개 이상 있어야 해요`;
 
   const begin = () => {
@@ -277,6 +284,35 @@ export function LineupEditor(props: Props) {
     setBusy(false);
   };
 
+  // 쿼터 순서를 바꾼다. 배치는 쿼터(id)에 붙어 함께 움직이고, 고른 쿼터도 id로 계속 고른다.
+  // 실패 문구를 돌려주면 시트에 보여준다(null이면 성공 또는 시트를 닫은 경우)
+  const onReorder = async (ids: string[]): Promise<string | null> => {
+    if (busy) return null;
+    const selected = match?.id;
+    setBusy(true);
+    begin();
+    const res = await reorderMatches(gameId, ids);
+    let message: string | null = null;
+    if (res.ok) {
+      const byId = new Map(matches.map((m) => [m.id, m]));
+      setMatches(ids.flatMap((id) => byId.get(id) ?? []));
+      if (selected) setCur(Math.max(0, ids.indexOf(selected)));
+      bumpRev(res.data.draftRev);
+      setOrderOpen(false);
+      toast("대진 순서를 바꿨어요");
+    } else if (res.reason === "invalid_order" || res.reason === "not_found") {
+      // 다른 사람이 쿼터를 더하거나 지웠다. 시트를 닫고 서버 값을 다시 받는다
+      setOrderOpen(false);
+      toast(reasonCopy("invalid_order"));
+      router.refresh();
+    } else {
+      message = reasonCopy(res.reason, { fallback: SAVE_FAILED });
+    }
+    end();
+    setBusy(false);
+    return message;
+  };
+
   const onPublish = async () => {
     // 저장 중이거나 실패한 편집이 있으면 게시하지 않는다(게시본이 화면과 달라진다)
     if (publishing || save !== "saved") return;
@@ -360,15 +396,27 @@ export function LineupEditor(props: Props) {
               onTap={setSheetFor}
             />
 
-            {/* 이 쿼터 작업: 복사(3) · 삭제(2). 삭제 경고는 색이 아니라 🗑 아이콘과 글자로 알린다 */}
-            <div className="mt-2.5 flex gap-2">
-              <Button variant="secondary" size="sm" className="flex-[3]" disabled={busy} onClick={onCopy}>
+            {/* 쿼터 작업: 복사 · 순서 · 삭제. 삭제 경고는 색이 아니라 🗑 아이콘과 글자로 알린다.
+                좁은 화면(375px)에서도 한 줄에 들어가도록 글자는 줄바꿈 없이, 순서 버튼은 짧게 */}
+            <div className="mt-2.5 flex gap-2 [&>button]:gap-1.5 [&>button]:whitespace-nowrap [&>button]:px-2.5">
+              <Button variant="secondary" size="sm" className="min-w-0 flex-[3]" disabled={busy} onClick={onCopy}>
                 ⧉ 이전 배치 복사
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
-                className="flex-[2]"
+                className="shrink-0"
+                aria-label="대진 순서 바꾸기"
+                disabled={busy || matches.length <= 1}
+                onClick={() => setOrderOpen(true)}
+              >
+                <span aria-hidden="true">⇅</span>
+                순서
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-w-0 flex-[2]"
                 disabled={busy || matches.length <= 1}
                 onClick={() => setDeleteOpen(true)}
               >
@@ -405,6 +453,16 @@ export function LineupEditor(props: Props) {
           </Button>
         </div>
       </Sheet>
+
+      {orderOpen && (
+        <MatchOrderSheet
+          matches={matches}
+          periodMode={periodMode}
+          teams={teams}
+          onClose={() => setOrderOpen(false)}
+          onSubmit={onReorder}
+        />
+      )}
 
       <PlayerActionSheet
         player={sheetPlayer}
