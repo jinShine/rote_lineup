@@ -52,16 +52,27 @@ describe("GameSetupForm", () => {
     const user = setup();
     expect(screen.getByText("6쿼터 · 15분씩")).toBeInTheDocument();
     expect(screen.getByText("실제 쓸 수 있는 시간 105분 중 90분 사용")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "쿼터당 늘리기" }));
+    for (let i = 0; i < 5; i++) await user.click(screen.getByRole("button", { name: "쿼터당 늘리기" }));
     expect(screen.getByText("5쿼터 · 20분씩")).toBeInTheDocument();
     expect(screen.getByText("실제 쓸 수 있는 시간 105분 중 100분 사용")).toBeInTheDocument();
+  });
+
+  it("풋살 쿼터 기본은 15분이고 [＋]는 1분씩 늘린다(15 → 16)", async () => {
+    const user = setup();
+    expect(screen.getByText("6쿼터 · 15분씩")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "쿼터당 늘리기" }));
+    expect(screen.getByText("16분")).toBeInTheDocument();
+    // floor(105/16)=6, 2팀 상한 6 → 6쿼터
+    expect(screen.getByText("6쿼터 · 16분씩")).toBeInTheDocument();
+    expect(screen.getByText("실제 쓸 수 있는 시간 105분 중 96분 사용")).toBeInTheDocument();
   });
 
   it("uneven이면 아이콘과 문구가 함께 있는 경고를 보여준다", async () => {
     const user = setup();
     await user.click(screen.getByRole("button", { name: /^3팀/ }));
     expect(screen.queryByText(/한 사이클/)).not.toBeInTheDocument();
-    for (let i = 0; i < 5; i++) await user.click(screen.getByRole("button", { name: "쿼터당 늘리기" }));
+    // 대관 50분 → 가용 35분, 15분 쿼터는 2개만 들어간다
+    for (let i = 0; i < 7; i++) await user.click(screen.getByRole("button", { name: "대관 시간 줄이기" }));
     expect(screen.getByText("⚠ 한 사이클(3쿼터)이 안 들어가서 팀별 출전 횟수가 달라요")).toBeInTheDocument();
   });
 

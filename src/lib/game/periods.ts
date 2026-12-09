@@ -9,7 +9,7 @@ export const TIME_DEFAULTS = {
   brk: 15,
 } as const;
 
-export const TIME_STEP = { quarter: 5, rental: 10, brk: 5 } as const;
+export const TIME_STEP = { quarter: 1, rental: 10, brk: 5 } as const;
 
 export const TIME_RANGE = {
   quarter: { min: 5, max: 90 },

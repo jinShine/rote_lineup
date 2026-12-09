@@ -110,5 +110,5 @@ test("게시된 라인업에서 시간만 바꿔도 돌아온 라인업에 '게�
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
 
   await expect(bar).toContainText("게시 안 된 변경 1개");
-  await expect(page.getByText("2Q · 20분")).toBeVisible();
+  await expect(page.getByText("2Q · 16분")).toBeVisible();
 });

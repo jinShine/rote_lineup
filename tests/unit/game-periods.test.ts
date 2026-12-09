@@ -5,6 +5,8 @@ import {
   playCounts,
   recommendPeriods,
   TIME_DEFAULTS,
+  TIME_RANGE,
+  TIME_STEP,
 } from "@/lib/game/periods";
 
 const base = { periodMode: "quarter" as const, rental: 120, brk: 15 };
@@ -69,5 +71,12 @@ describe("pairing / label / counts", () => {
   it("시간 기본값", () => {
     expect(TIME_DEFAULTS.rental).toBe(120);
     expect(TIME_DEFAULTS.brk).toBe(15);
+    expect(TIME_DEFAULTS.quarter).toEqual({ futsal: 15, soccer: 25 });
+    expect(TIME_DEFAULTS.half.soccer).toBe(40);
+  });
+
+  it("쿼터 길이는 1분 단위, 대관·휴식 단위는 그대로", () => {
+    expect(TIME_STEP).toEqual({ quarter: 1, rental: 10, brk: 5 });
+    expect(TIME_RANGE.quarter).toEqual({ min: 5, max: 90 });
   });
 });
