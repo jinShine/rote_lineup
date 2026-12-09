@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import {
@@ -41,6 +41,8 @@ export function PasteResolver({
   placeholder = "예) 김민수, 이준호",
   submitPlacement = "fixed",
 }: Props) {
+  // 보존된(Activity) 다른 화면의 붙여넣기 칸과 id가 겹치지 않게 한다
+  const rawId = useId();
   const [raw, setRaw] = useState("");
   const [items, setItems] = useState<PasteItem[] | null>(null);
   const [serverTaken, setServerTaken] = useState<Set<string>>(new Set());
@@ -97,11 +99,11 @@ export function PasteResolver({
 
   return (
     <div>
-      <label htmlFor="paste-raw" className="sr-only">
+      <label htmlFor={rawId} className="sr-only">
         붙여넣기
       </label>
       <textarea
-        id="paste-raw"
+        id={rawId}
         value={raw}
         onChange={(e) => setRaw(e.target.value)}
         placeholder={placeholder}

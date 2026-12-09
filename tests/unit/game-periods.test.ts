@@ -64,9 +64,9 @@ describe("pairing / label / counts", () => {
     expect(periodLabel("half", 2, 4)).toBe("2경기 전반");
   });
 
-  it("경기 수 표시: 쿼터는 N쿼터, 전후반은 경기 설정 추천 상자처럼 N하프", () => {
+  it("경기 수 표시: 쿼터는 N쿼터, 하프 2개는 전후반, 그 외는 N하프", () => {
     expect(periodCount("quarter", 6)).toBe("6쿼터");
-    expect(periodCount("half", 2)).toBe("2하프");
+    expect(periodCount("half", 2)).toBe("전후반");
     expect(periodCount("half", 4)).toBe("4하프");
   });
 

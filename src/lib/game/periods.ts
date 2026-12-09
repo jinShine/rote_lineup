@@ -73,6 +73,8 @@ export function periodLabel(mode: PeriodMode, i: number, total: number): string 
 
 // 경기 수 요약(홈 카드 등). 단위는 경기 설정 추천 상자("지금 N하프 · 추천 M하프")와 같다
 export function periodCount(mode: PeriodMode, n: number): string {
+  // 하프 2개는 보통의 전반·후반 경기라 "전후반"이 자연스럽다
+  if (mode === "half" && n === 2) return "전후반";
   return `${n}${mode === "half" ? "하프" : "쿼터"}`;
 }
 
