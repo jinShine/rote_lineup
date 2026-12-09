@@ -22,4 +22,8 @@ describe("gameStatus", () => {
     expect(pub).toEqual({ label: "게시됨", tone: "lime" });
     expect(gameStatus({ attendees: drawn, status: "published", draft_rev: 6, published_rev: 5 }).label).toBe("게시 후 수정됨");
   });
+
+  it("게시한 뒤 추첨을 되돌린 경기는 '게시 후 수정됨'(공유 링크가 살아 있어 게시 상태를 먼저 알린다)", () => {
+    expect(gameStatus({ attendees: undrawn, status: "published", draft_rev: 9, published_rev: 5 }).label).toBe("게시 후 수정됨");
+  });
 });
