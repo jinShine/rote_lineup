@@ -73,6 +73,12 @@ describe("DrawBoard 팀 카드", () => {
     expect(screen.getByText("이름 두 개를 차례로 누르면 서로 바꿀 수 있어요")).toBeInTheDocument();
   });
 
+  it("팀 카드 위에 이름을 눌러 바꿀 수 있다는 한 줄 안내가 있다", () => {
+    setup();
+    const hint = screen.getByText("이름을 눌러 다른 팀 선수와 바꿀 수 있어요");
+    expect(hint.compareDocumentPosition(card("A")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("팀 인원이 경기 인원보다 많으면 벤치 안내를 보여준다", () => {
     setup({ format: 2 });
     expect(within(card("A")).getByText("벤치 1명 · 쿼터마다 돌아가며 쉬어요")).toBeInTheDocument();

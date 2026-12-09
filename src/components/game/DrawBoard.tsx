@@ -137,6 +137,7 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
       <div className="flex-1 px-[18px] pb-36">
         <Ladder key={drawKey} labels={labels} animate={showAnim} seed={drawKey} />
 
+        <p className="mb-2 break-keep text-center text-[13px] text-sub">이름을 눌러 다른 팀 선수와 바꿀 수 있어요</p>
         <div className="grid gap-2.5">
           {labels.map((label, ti) => {
             const ids = teams[label];

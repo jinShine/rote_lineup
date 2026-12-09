@@ -32,7 +32,7 @@ test("추첨 전이면 팀 추첨으로 보낸다", async ({ page }) => {
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw`);
 });
 
-test("선수를 끌어 놓으면 저장되고 새로고침해도 위치가 유지된다", async ({ page }) => {
+test("선수를 끌어 놓으면 저장되고 새로고침해도 위치가 유지된다. 끌기 안내는 첫 끌기 뒤 다시 보이지 않는다", async ({ page }) => {
   const { gameId, href } = await setupLineup("드래그 FC");
   await loginAs(page, "owner");
   await page.goto(href);
@@ -43,11 +43,16 @@ test("선수를 끌어 놓으면 저장되고 새로고침해도 위치가 유�
   // 벤치 줄: 팀마다 1명
   await expect(page.getByRole("group", { name: "벤치" }).getByRole("button")).toHaveCount(2);
 
+  const hint = page.getByText("선수를 끌어서 위치를 옮기고, 눌러서 교체·포지션을 바꿔요");
+  await expect(hint).toBeVisible();
+
   const before = await readPlacements(gameId);
   // 홈(A)은 위쪽 진영. 수비수를 오른쪽 아래로 옮긴다(하프라인 안쪽)
   const target = before.find((p) => p.order === 0 && p.label === "A" && p.role === "field" && p.pos === "DF")!;
   const from = await center(page, target.name);
   const to = { x: from.x + 40, y: from.y + 50 };
+  // 안내가 사라지면 경기장이 위로 올라가므로 위치는 경기장 기준으로 비교한다
+  const pitchBefore = (await page.getByTestId("pitch").boundingBox())!;
 
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -65,10 +70,15 @@ test("선수를 끌어 놓으면 저장되고 새로고침해도 위치가 유�
   expect(saved.pos).toBe(target.pos);
   expect(saved.d).not.toBe(target.d);
 
+  await expect(hint).toHaveCount(0);
+
   await page.reload();
+  await expect(page.getByRole("heading", { name: "라인업" })).toBeVisible();
+  await expect(hint).toHaveCount(0);
   const after = await center(page, target.name);
-  expect(Math.abs(after.x - to.x)).toBeLessThan(3);
-  expect(Math.abs(after.y - to.y)).toBeLessThan(3);
+  const pitchAfter = (await page.getByTestId("pitch").boundingBox())!;
+  expect(Math.abs(after.x - pitchAfter.x - (to.x - pitchBefore.x))).toBeLessThan(3);
+  expect(Math.abs(after.y - pitchAfter.y - (to.y - pitchBefore.y))).toBeLessThan(3);
 });
 
 test("선수 교체: 같은 팀 선수와 자리를 바꾸고, 이 쿼터 포지션만 바꾼다", async ({ page }) => {

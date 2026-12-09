@@ -15,6 +15,7 @@ import { SettingsLink } from "@/components/game/SettingsLink";
 import { TeamViewToggle } from "@/components/game/TeamViewToggle";
 import { addMatch, copyPrevious, publishGame, saveSlots } from "@/features/games/actions";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
+import { dismissLineupHint, useLineupHintDismissed } from "@/lib/game/lineupHint";
 import { periodLabel } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
 import { useServerRev } from "@/lib/game/useServerRev";
@@ -90,6 +91,7 @@ export function LineupEditor(props: Props) {
     if (shareTimer.current) clearTimeout(shareTimer.current);
   }, []);
   const failedOp = useRef<Op | null>(null);
+  const hintDismissed = useLineupHintDismissed();
   useServerRev(props.draftRev, () => {
     setMatches(props.matches);
     setSlots(props.slots);
@@ -122,8 +124,8 @@ export function LineupEditor(props: Props) {
   };
   const bumpRev = (rev: number) => setDraftRev((r) => Math.max(r, rev));
 
-  // 낙관적으로 바로 그리고 저장한다. 실패하면 그 작업만 되돌리고 [다시 시도]에 남긴다
-  const run = async (op: Op) => {
+  // 낙관적으로 바로 그리고 저장한다. 실패하면 그 작업만 되돌리고 [다시 시도]에 남긴다. 저장됐는지 돌려준다
+  const run = async (op: Op): Promise<boolean> => {
     const before = (slots[op.matchId] ?? []).filter((s) => op.rows.some((r) => r.attendeeId === s.attendeeId));
     setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], op.rows) }));
     begin();
@@ -141,6 +143,7 @@ export function LineupEditor(props: Props) {
       }
     }
     end();
+    return res.ok;
   };
 
   const retry = () => {
@@ -153,7 +156,10 @@ export function LineupEditor(props: Props) {
   const onMove = (id: string, x: number, d: number) => {
     const s = curSlots.find((p) => p.attendeeId === id);
     if (!match || !s) return;
-    void run({ matchId: match.id, rows: [{ ...s, x, d }] });
+    void run({ matchId: match.id, rows: [{ ...s, x, d }] }).then((ok) => {
+      // 처음으로 끌어서 옮기는 데 성공하면 끌기 안내를 다시 보이지 않는다
+      if (ok && !hintDismissed) dismissLineupHint();
+    });
   };
 
   const sheetSlot = curSlots.find((s) => s.attendeeId === sheetFor);
@@ -286,6 +292,13 @@ export function LineupEditor(props: Props) {
                 <TeamBadge label={match.away} />
               </span>
             </div>
+
+            {!hintDismissed && (
+              <p className="mb-2 flex gap-1.5 break-keep rounded-xl border border-line bg-card px-3 py-2 text-xs text-sub">
+                <span aria-hidden="true">ⓘ</span>
+                <span>선수를 끌어서 위치를 옮기고, 눌러서 교체·포지션을 바꿔요</span>
+              </p>
+            )}
 
             {big && <TeamViewToggle home={match.home} away={match.away} value={view} onChange={setViewPref} />}
 

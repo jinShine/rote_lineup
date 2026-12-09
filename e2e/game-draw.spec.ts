@@ -31,6 +31,7 @@ test("4명 2팀 추첨 → 이름 교환 → [라인업 짜기]로 팀 배정과
   await page.goto(`/t/${teamId}/g/${gameId}/draw`);
 
   await expect(page.getByRole("heading", { name: "팀 추첨" })).toBeVisible();
+  await expect(page.getByText("이름을 눌러 다른 팀 선수와 바꿀 수 있어요")).toBeVisible();
   await expect(page.getByRole("group", { name: "A팀" }).getByText("2명")).toBeVisible();
   await expect(page.getByRole("group", { name: "B팀" }).getByText("2명")).toBeVisible();
   await expect(page.getByText("이름 두 개를 차례로 누르면 서로 바꿀 수 있어요")).toBeVisible();

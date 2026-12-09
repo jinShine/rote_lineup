@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const saveSlots = vi.fn();
@@ -122,5 +122,57 @@ describe("LineupEditor 저장 실패와 서버 값 다시 맞추기", () => {
     await changePos(userEvent.setup());
     expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
+  });
+});
+
+describe("LineupEditor 끌기 안내", () => {
+  const HINT = "선수를 끌어서 위치를 옮기고, 눌러서 교체·포지션을 바꿔요";
+  const KEY = "rote:lineup-hint-dismissed";
+  const RECT = { left: 0, top: 0, width: 200, height: 400, right: 200, bottom: 400, x: 0, y: 0, toJSON: () => ({}) };
+
+  beforeEach(() => {
+    localStorage.clear();
+    saveSlots.mockReset();
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(RECT as DOMRect);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  const dragToken = (name: string) => {
+    const el = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    fireEvent.pointerDown(el, { pointerId: 1, clientX: 60, clientY: 300, button: 0 });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: 100, clientY: 320 });
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: 100, clientY: 320 });
+  };
+
+  it("처음에는 경기장 위에 안내가 보인다", () => {
+    render(<LineupEditor {...base} />);
+    const hint = screen.getByText(HINT);
+    expect(hint.compareDocumentPosition(screen.getByRole("button", { name: /^김민수/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("첫 끌기가 저장되면 안내를 숨기고 다시 보이지 않는다", async () => {
+    saveSlots.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
+    const { unmount } = render(<LineupEditor {...base} />);
+    dragToken("김민수");
+    await waitFor(() => expect(screen.queryByText(HINT)).toBeNull());
+    expect(localStorage.getItem(KEY)).toBe("1");
+    unmount();
+    render(<LineupEditor {...base} />);
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
+  it("끌기 저장에 실패하면 안내를 남긴다", async () => {
+    saveSlots.mockResolvedValue({ ok: false, reason: "unknown" });
+    render(<LineupEditor {...base} />);
+    dragToken("김민수");
+    await waitFor(() => expect(saveSlots).toHaveBeenCalled());
+    await screen.findByText(HINT);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("이미 숨긴 적이 있으면 처음부터 보이지 않는다", () => {
+    localStorage.setItem(KEY, "1");
+    render(<LineupEditor {...base} />);
+    expect(screen.queryByText(HINT)).toBeNull();
   });
 });
