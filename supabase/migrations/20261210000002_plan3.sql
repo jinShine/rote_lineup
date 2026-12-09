@@ -329,6 +329,15 @@ begin
     raise exception 'invalid_order';
   end if;
 
+  -- 순서가 그대로면 아무것도 바꾸지 않는다(게시 안 된 변경으로 세지 않는다)
+  if not exists (
+    select 1 from public.matches m
+      join unnest(p_match_ids) with ordinality as o(id, idx) on o.id = m.id
+     where m.order_index <> o.idx - 1
+  ) then
+    return;
+  end if;
+
   -- matches_game_order_key는 지연 가능(문장 끝에 검사)이라 한 번의 update로 서로 바꿀 수 있다
   update public.matches m
      set order_index = o.idx - 1,

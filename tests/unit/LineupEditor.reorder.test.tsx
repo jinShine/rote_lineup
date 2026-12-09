@@ -82,6 +82,28 @@ describe("LineupEditor 대진 순서 바꾸기", () => {
     for (const b of [copy, order, del]) expect(b.className).toMatch(/h-11/);
   });
 
+  it("좁은 화면(370px 미만)에서는 짧은 글자: '⧉ 복사', 하프면 '🗑 삭제'. 접근성 이름은 그대로", () => {
+    setup({
+      periodMode: "half",
+      matches: [...three, { id: "m3", home: "A" as const, away: "B" as const }],
+      slots: { ...base.slots, m3: base.slots.m0 },
+    });
+    const copy = screen.getByRole("button", { name: "⧉ 이전 배치 복사" });
+    const longCopy = within(copy).getByText(/이전 배치/);
+    expect(longCopy.className).toContain("max-[369px]:hidden");
+    expect(copy.textContent?.replace(longCopy.textContent ?? "", "")).toBe("⧉ 복사");
+    const del = screen.getByRole("button", { name: "1경기 전반 삭제" });
+    const longDel = within(del).getByText(/1경기 전반/);
+    expect(longDel.className).toContain("max-[369px]:hidden");
+    expect(del.textContent?.replace(longDel.textContent ?? "", "")).toBe("🗑삭제");
+  });
+
+  it("쿼터 모드는 라벨이 짧아 좁은 화면에서도 '🗑 1Q 삭제' 그대로", () => {
+    setup();
+    const del = screen.getByRole("button", { name: "1Q 삭제" });
+    expect(del.querySelector("[class*='max-[369px]:hidden']")).toBeNull();
+  });
+
   it("쿼터가 하나뿐이면 [⇅ 순서]는 비활성", () => {
     setup({ matches: [three[0]], slots: { m0: base.slots.m0 } });
     expect(screen.getByRole("button", { name: "대진 순서 바꾸기" })).toBeDisabled();

@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(20);
+select plan(22);
 
 insert into auth.users (id, email) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'r-owner@test.local'),
@@ -157,6 +157,15 @@ select lives_ok(
   $$ select public.reorder_matches(current_setting('t.g')::uuid,
        array[current_setting('t.m2'), current_setting('t.m1'), current_setting('t.m0')]::uuid[]) $$,
   '같은 순서를 다시 보내도 된다'
+);
+select is(
+  (select draft_rev from public.games where id = current_setting('t.g')::uuid),
+  current_setting('t.rev')::int + 1, '순서가 그대로면 draft_rev를 올리지 않는다'
+);
+select results_eq(
+  $$ select version from public.matches where game_id = current_setting('t.g')::uuid order by order_index $$,
+  $$ values (1), (1), (1) $$,
+  '순서가 그대로면 version도 그대로'
 );
 
 -- anon은 실행 권한이 없다

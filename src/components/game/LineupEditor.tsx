@@ -287,7 +287,8 @@ export function LineupEditor(props: Props) {
   // 쿼터 순서를 바꾼다. 배치는 쿼터(id)에 붙어 함께 움직이고, 고른 쿼터도 id로 계속 고른다.
   // 실패 문구를 돌려주면 시트에 보여준다(null이면 성공 또는 시트를 닫은 경우)
   const onReorder = async (ids: string[]): Promise<string | null> => {
-    if (busy) return null;
+    // 시트가 busy 동안 [저장]을 막는다(여기는 겹친 호출만 막는 안전장치)
+    if (busy) return reasonCopy("unknown", { fallback: SAVE_FAILED });
     const selected = match?.id;
     setBusy(true);
     begin();
@@ -397,10 +398,21 @@ export function LineupEditor(props: Props) {
             />
 
             {/* 쿼터 작업: 복사 · 순서 · 삭제. 삭제 경고는 색이 아니라 🗑 아이콘과 글자로 알린다.
-                좁은 화면(375px)에서도 한 줄에 들어가도록 글자는 줄바꿈 없이, 순서 버튼은 짧게 */}
+                글자는 줄바꿈 없이 한 줄. 370px 미만이면 "⧉ 복사"·(하프 라벨이 길면) "🗑 삭제"로 줄인다.
+                접근성 이름(aria-label)은 화면 폭과 상관없이 전체 이름 그대로 */}
             <div className="mt-2.5 flex gap-2 [&>button]:gap-1.5 [&>button]:whitespace-nowrap [&>button]:px-2.5">
-              <Button variant="secondary" size="sm" className="min-w-0 flex-[3]" disabled={busy} onClick={onCopy}>
-                ⧉ 이전 배치 복사
+              <Button
+                variant="secondary"
+                size="sm"
+                className="min-w-0 flex-[3]"
+                aria-label="⧉ 이전 배치 복사"
+                disabled={busy}
+                onClick={onCopy}
+              >
+                {/* 한 덩어리(span)로 묶어 버튼의 flex gap이 단어 사이에 끼지 않게 한다 */}
+                <span>
+                  ⧉ <span className="max-[369px]:hidden">이전 배치 </span>복사
+                </span>
               </Button>
               <Button
                 variant="secondary"
@@ -417,11 +429,19 @@ export function LineupEditor(props: Props) {
                 variant="secondary"
                 size="sm"
                 className="min-w-0 flex-[2]"
+                aria-label={`${period(cur)} 삭제`}
                 disabled={busy || matches.length <= 1}
                 onClick={() => setDeleteOpen(true)}
               >
                 <span aria-hidden="true">🗑</span>
-                {period(cur)} 삭제
+                {/* 쿼터 라벨(1Q)은 짧아 그대로 두고, 하프 라벨(1경기 전반)만 좁은 화면에서 숨긴다 */}
+                {periodMode === "half" ? (
+                  <span>
+                    <span className="max-[369px]:hidden">{period(cur)} </span>삭제
+                  </span>
+                ) : (
+                  `${period(cur)} 삭제`
+                )}
               </Button>
             </div>
             {matches.length <= 1 && <p className="mt-1.5 text-center text-xs text-sub">{LAST_MATCH}</p>}
@@ -459,6 +479,7 @@ export function LineupEditor(props: Props) {
           matches={matches}
           periodMode={periodMode}
           teams={teams}
+          busy={busy}
           onClose={() => setOrderOpen(false)}
           onSubmit={onReorder}
         />

@@ -21,6 +21,7 @@ export function MatchOrderSheet({
   matches,
   periodMode,
   teams,
+  busy = false,
   onClose,
   onSubmit,
 }: {
@@ -28,6 +29,8 @@ export function MatchOrderSheet({
   periodMode: PeriodMode;
   // 이 경기의 팀 라벨. 세 팀이면 카드마다 쉬는 팀을 보여준다
   teams: TeamLabel[];
+  // 다른 라인업 작업이 저장 중이면 [저장]을 막는다(눌러도 아무 일 없는 버튼을 두지 않는다)
+  busy?: boolean;
   onClose: () => void;
   // 실패하면 시트에 보여줄 문구, 성공하면 null(시트는 부모가 닫는다)
   onSubmit: (ids: string[]) => Promise<string | null>;
@@ -104,7 +107,7 @@ export function MatchOrderSheet({
   };
 
   const submit = async () => {
-    if (!changed || saving) return;
+    if (!changed || saving || busy) return;
     setSaving(true);
     setServerError(null);
     const message = await onSubmit(order);
@@ -201,7 +204,7 @@ export function MatchOrderSheet({
         <Button variant="secondary" className="w-2/5! shrink-0" onClick={onClose}>
           취소
         </Button>
-        <Button variant="primary" disabled={!changed || saving} onClick={submit}>
+        <Button variant="primary" disabled={!changed || saving || busy} onClick={submit}>
           저장
         </Button>
       </div>

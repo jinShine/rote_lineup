@@ -11,9 +11,14 @@ const three: QuarterMatch[] = [
   { id: "m2", home: "A", away: "C" },
 ];
 
-function setup(matches: QuarterMatch[] = three, teams: TeamLabel[] = ["A", "B", "C"], onSubmit = vi.fn().mockResolvedValue(null)) {
+function setup(
+  matches: QuarterMatch[] = three,
+  teams: TeamLabel[] = ["A", "B", "C"],
+  onSubmit = vi.fn().mockResolvedValue(null),
+  busy = false,
+) {
   const onClose = vi.fn();
-  render(<MatchOrderSheet matches={matches} periodMode="quarter" teams={teams} onClose={onClose} onSubmit={onSubmit} />);
+  render(<MatchOrderSheet matches={matches} periodMode="quarter" teams={teams} busy={busy} onClose={onClose} onSubmit={onSubmit} />);
   return { user: userEvent.setup(), onSubmit, onClose };
 }
 
@@ -116,6 +121,15 @@ describe("MatchOrderSheet", () => {
     await user.click(screen.getByRole("button", { name: "1Q 아래로" }));
     await user.click(screen.getByRole("button", { name: "저장" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("저장하지 못했어요");
+  });
+
+  it("다른 작업이 저장 중이면(busy) 옮겨도 [저장]은 비활성이라 조용히 무시되지 않는다", async () => {
+    const { user, onSubmit } = setup(three, ["A", "B", "C"], vi.fn().mockResolvedValue(null), true);
+    await user.click(screen.getByRole("button", { name: "1Q 아래로" }));
+    const save = screen.getByRole("button", { name: "저장" });
+    expect(save).toBeDisabled();
+    await user.click(save);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it("[취소]는 닫는다", async () => {
