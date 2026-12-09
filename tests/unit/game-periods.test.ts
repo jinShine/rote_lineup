@@ -87,3 +87,13 @@ describe("pairing / label / counts", () => {
     expect(TIME_RANGE.quarter).toEqual({ min: 5, max: 90 });
   });
 });
+
+describe("withObject(을/를)", () => {
+  it("받침 없는 말·영문 Q는 '를', 받침 있는 한글은 '을'", async () => {
+    const { withObject } = await import("@/lib/game/periods");
+    expect(withObject("3Q")).toBe("3Q를");
+    expect(withObject("전반")).toBe("전반을");
+    expect(withObject("2경기 후반")).toBe("2경기 후반을");
+    expect(withObject("하프")).toBe("하프를");
+  });
+});

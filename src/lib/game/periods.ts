@@ -86,3 +86,10 @@ export function playCounts(pairs: [TeamLabel, TeamLabel][]): Record<TeamLabel, n
   }
   return counts;
 }
+
+// 목적격 조사를 붙인다. 받침 있는 한글로 끝나면 "을", 아니면(받침 없음·영문 Q 등) "를". 예: 3Q를, 전반을
+export function withObject(word: string): string {
+  const code = word.charCodeAt(word.length - 1);
+  const hangul = code >= 0xac00 && code <= 0xd7a3;
+  return `${word}${hangul && (code - 0xac00) % 28 !== 0 ? "을" : "를"}`;
+}

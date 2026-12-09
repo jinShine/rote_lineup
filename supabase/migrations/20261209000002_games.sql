@@ -1264,3 +1264,54 @@ from public, anon;
 grant execute on function public.publish_game(uuid) to authenticated;
 -- 보기 링크는 로그인 없이 연다
 grant execute on function public.get_shared_game(text) to anon, authenticated;
+
+-- ═════════════════════════ 쿼터 삭제 ═════════════════════════
+-- 규칙
+--   * 경기는 쿼터에서 찾는다(클라이언트가 보낸 경기 id를 믿지 않는다).
+--   * 경기에는 쿼터가 하나 이상 남아야 한다: last_match.
+--   * 그 쿼터의 배치도 함께 지운다(placements.match_id on delete cascade). 참석자·팀은 그대로다.
+--   * 뒤 쿼터의 order_index를 하나씩 당겨 0부터 빈틈없이 유지한다.
+--   * 게시본(published_snapshot)은 바꾸지 않는다. draft_rev만 올려 "게시 안 된 변경"으로 보인다.
+-- 오류: not_authenticated, not_found, not_member, last_match
+
+-- ───────────────────────── RPC: delete_match ─────────────────────────
+create function public.delete_match(p_match uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game  uuid;
+  v_order int;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select m.game_id into v_game from public.matches m where m.id = p_match;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+
+  -- 잠근 뒤 다시 읽는다(기다리는 동안 다른 사람이 먼저 지웠을 수 있다)
+  select m.order_index into v_order from public.matches m where m.id = p_match;
+  if v_order is null then
+    raise exception 'not_found';
+  end if;
+  if (select count(*) from public.matches m where m.game_id = v_game) <= 1 then
+    raise exception 'last_match';
+  end if;
+
+  delete from public.matches m where m.id = p_match;
+  -- matches_game_order_key는 지연 가능(문장 끝에 검사)이라 한 번의 update로 당길 수 있다
+  update public.matches m
+     set order_index = m.order_index - 1
+   where m.game_id = v_game and m.order_index > v_order;
+
+  perform public.bump_game(v_game);
+end;
+$$;
+
+revoke execute on function public.delete_match(uuid) from public, anon;
+grant execute on function public.delete_match(uuid) to authenticated;

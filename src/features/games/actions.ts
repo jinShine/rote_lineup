@@ -327,6 +327,17 @@ export async function addMatch(gameId: string): Promise<ActionResult<AddedMatch>
   return { ok: true, data: { match: { id: matchId as string, home, away }, slots, draftRev: g?.draft_rev ?? 0 } };
 }
 
+// 쿼터 하나를 지운다(배치도 함께). 쿼터가 하나뿐이면 last_match. 새 draft_rev를 돌려준다
+export async function deleteMatch(matchId: string): Promise<ActionResult<{ draftRev: number }>> {
+  if (!UUID_RE.test(matchId)) return { ok: false, reason: "invalid_input" };
+  const supabase = await createServerSupabase();
+  const { data: m } = await supabase.from("matches").select("game_id").eq("id", matchId).maybeSingle();
+  const { error } = await supabase.rpc("delete_match", { p_match: matchId });
+  if (error) return { ok: false, reason: rpcReason(error) };
+  const { data: g } = m ? await supabase.from("games").select("draft_rev").eq("id", m.game_id).maybeSingle() : { data: null };
+  return { ok: true, data: { draftRev: g?.draft_rev ?? 0 } };
+}
+
 // 각 팀이 이 쿼터 전에 마지막으로 뛴 쿼터의 배치를 복사한다. 두 팀 다 이전 쿼터가 없으면 nothing_to_copy
 export async function copyPrevious(matchId: string): Promise<ActionResult<{ slots: Slot[]; draftRev: number }>> {
   const fail = (reason: string): ActionResult<{ slots: Slot[]; draftRev: number }> => ({ ok: false, reason });

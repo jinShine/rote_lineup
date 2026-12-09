@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Header } from "@/components/ui/Header";
+import { Sheet } from "@/components/ui/Sheet";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
 import { Pitch, type PitchToken } from "@/components/game/Pitch";
@@ -13,10 +14,10 @@ import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
 import { SaveBadge, type SaveState } from "@/components/game/SaveBadge";
 import { SettingsLink } from "@/components/game/SettingsLink";
 import { TeamViewToggle } from "@/components/game/TeamViewToggle";
-import { addMatch, copyPrevious, publishGame, saveSlots } from "@/features/games/actions";
+import { addMatch, copyPrevious, deleteMatch, publishGame, saveSlots } from "@/features/games/actions";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
 import { dismissLineupHint, useLineupHintDismissed } from "@/lib/game/lineupHint";
-import { periodLabel } from "@/lib/game/periods";
+import { periodLabel, withObject } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
 import { useServerRev } from "@/lib/game/useServerRev";
 import type { TeamLabel } from "@/lib/teamColors";
@@ -51,6 +52,7 @@ const STALE_REASONS = new Set(["invalid_slot", "not_found"]);
 
 const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
 const PUBLISH_FAILED = "게시하지 못했어요. 잠시 후 다시 시도해주세요.";
+const DELETE_FAILED = "삭제하지 못했어요. 잠시 후 다시 시도해주세요.";
 // 게시 토스트를 잠깐 보여준 뒤 공유 화면으로 간다(프로토타입 v3)
 const SHARE_DELAY_MS = 700;
 
@@ -75,6 +77,8 @@ export function LineupEditor(props: Props) {
   const [draftRev, setDraftRev] = useState(props.draftRev);
   const [save, setSave] = useState<SaveState>("saved");
   const [sheetFor, setSheetFor] = useState<string | null>(null);
+  // 쿼터 메뉴([⋯]) → 삭제 확인. "menu"면 메뉴 시트, "confirm"이면 확인 시트
+  const [quarterSheet, setQuarterSheet] = useState<"menu" | "confirm" | null>(null);
   const [busy, setBusy] = useState(false);
   const [publishedRev, setPublishedRev] = useState(props.publishedRev);
   const [everPublished, setEverPublished] = useState(props.everPublished);
@@ -104,7 +108,17 @@ export function LineupEditor(props: Props) {
     setSave((s) => (s === "error" ? "saved" : s));
     // 열려 있던 시트는 옛 배치를 가리킬 수 있다
     setSheetFor(null);
+    setQuarterSheet(null);
   });
+
+  // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 열려 있던 시트를 닫는다
+  useLayoutEffect(
+    () => () => {
+      setSheetFor(null);
+      setQuarterSheet(null);
+    },
+    [],
+  );
 
   const match = matches[cur];
   const curSlots = (match && slots[match.id]) ?? [];
@@ -113,6 +127,8 @@ export function LineupEditor(props: Props) {
   const view: "all" | TeamLabel =
     !big || !match ? "all" : viewPref && (viewPref === "all" || viewPref === match.home || viewPref === match.away) ? viewPref : match.home;
   const period = (i: number, total = matches.length) => periodLabel(periodMode, i, total);
+  const unit = periodMode === "half" ? "하프" : "쿼터";
+  const LAST_MATCH = `${unit}는 1개 이상 있어야 해요`;
 
   const begin = () => {
     inflight.current += 1;
@@ -230,6 +246,36 @@ export function LineupEditor(props: Props) {
     setBusy(false);
   };
 
+  // 지금 고른 쿼터를 지운다. 성공하면 앞 쿼터(첫 쿼터였으면 같은 자리의 새 쿼터)를 고른다
+  const onDelete = async () => {
+    if (!match || busy) return;
+    const index = cur;
+    const label = period(index);
+    const id = match.id;
+    setBusy(true);
+    begin();
+    const res = await deleteMatch(id);
+    if (res.ok) {
+      setMatches((prev) => prev.filter((m) => m.id !== id));
+      setSlots((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      setCur(Math.max(0, index - 1));
+      setViewPref(null);
+      bumpRev(res.data.draftRev);
+      toast(`${withObject(label)} 삭제했어요`);
+    } else {
+      toast(res.reason === "last_match" ? LAST_MATCH : DELETE_FAILED);
+      // 다른 사람이 먼저 지웠거나 쿼터가 바뀌었다. 서버 값을 다시 받는다
+      router.refresh();
+    }
+    setQuarterSheet(null);
+    end();
+    setBusy(false);
+  };
+
   const onPublish = async () => {
     // 저장 중이거나 실패한 편집이 있으면 게시하지 않는다(게시본이 화면과 달라진다)
     if (publishing || save !== "saved") return;
@@ -284,8 +330,16 @@ export function LineupEditor(props: Props) {
                 <TeamBadge label={match.home} />
                 {match.home}팀
               </span>
-              <span className="text-[13px] font-semibold text-sub">
+              <span className="flex items-center text-[13px] font-semibold text-sub">
                 {period(cur)} · {minutes}분
+                <button
+                  type="button"
+                  aria-label={periodMode === "half" ? "경기 메뉴" : "쿼터 메뉴"}
+                  onClick={() => setQuarterSheet("menu")}
+                  className="-my-2 ml-0.5 flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg leading-none text-sub"
+                >
+                  <span aria-hidden="true">⋯</span>
+                </button>
               </span>
               <span className="flex items-center gap-1.5">
                 {match.away}팀
@@ -328,6 +382,36 @@ export function LineupEditor(props: Props) {
         onPublish={onPublish}
         onShare={() => router.push(shareHref)}
       />
+
+      <Sheet open={quarterSheet === "menu" && !!match} onClose={() => setQuarterSheet(null)} title={match ? period(cur) : ""}>
+        <div className="mt-2">
+          <Button
+            variant="secondary"
+            className="text-danger"
+            disabled={matches.length <= 1 || busy}
+            onClick={() => setQuarterSheet("confirm")}
+          >
+            {match ? `${period(cur)} 삭제` : ""}
+          </Button>
+          {matches.length <= 1 && <p className="mt-2 text-center text-[13px] text-sub">{LAST_MATCH}</p>}
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={quarterSheet === "confirm" && !!match}
+        onClose={() => setQuarterSheet(null)}
+        title={match ? `${withObject(period(cur))} 삭제할까요?` : ""}
+      >
+        <p className="mb-4 break-keep text-[14px] text-sub">이 {unit} 배치도 함께 지워져요</p>
+        <div className="flex gap-2">
+          <Button variant="secondary" className="w-2/5! shrink-0" onClick={() => setQuarterSheet(null)}>
+            취소
+          </Button>
+          <Button variant="primary" className="bg-danger! text-bg!" disabled={busy} onClick={onDelete}>
+            삭제
+          </Button>
+        </div>
+      </Sheet>
 
       <PlayerActionSheet
         player={sheetPlayer}

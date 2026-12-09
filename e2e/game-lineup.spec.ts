@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs } from "./helpers/login";
 import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { readPlacements, seedAttendees, seedPlayers, updatePlacement } from "./helpers/db";
+import { readGame, readPlacements, readShareToken, seedAttendees, seedPlayers, updatePlacement } from "./helpers/db";
 
 // 12명 → 5대5 두 팀, 팀마다 6명(쿼터마다 1명 벤치)
 const NAMES = ["김민수", "이준호", "박서진", "최유리", "정하늘", "강도윤", "윤서아", "임지후", "한예린", "오시우", "서하준", "신유나"];
@@ -182,4 +182,49 @@ test("2Q에서 이전 배치 복사, 1Q에는 복사할 배치가 없다", async
   const second = rows.filter((p) => p.order === 1).sort((x, y) => key(x).localeCompare(key(y)));
   expect(second.map((p) => [p.name, p.role, p.pos, p.x, p.d])).toEqual(first.map((p) => [p.name, p.role, p.pos, p.x, p.d]));
   await expect(pitchToken(page, mover.name)).toContainText("FW");
+});
+
+test("쿼터 삭제: [⋯] → 3Q 삭제 → 확인하면 쿼터가 당겨지고, 게시본은 다시 게시할 때까지 그대로다", async ({ page, browser }) => {
+  const { gameId, href } = await setupLineup("쿼터 삭제 FC");
+  await loginAs(page, "owner");
+  await page.goto(href);
+
+  // 먼저 게시해 둔다(보기 링크는 6쿼터)
+  await page.getByRole("button", { name: "게시하기" }).click();
+  await page.waitForURL("**/share");
+  await page.goto(href);
+  const bar = page.getByRole("region", { name: "게시" });
+  await expect(bar).toContainText("✓ 최신 라인업이 게시됐어요");
+  const n = (await readGame(gameId)).pairs.length;
+  expect(n).toBe(6);
+
+  await quarterChips(page).nth(2).click();
+  const menuBtn = page.getByRole("button", { name: "쿼터 메뉴" });
+  expect((await menuBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await menuBtn.boundingBox())!.width).toBeGreaterThanOrEqual(44);
+  await menuBtn.click();
+  await page.getByRole("button", { name: "3Q 삭제" }).click();
+  const confirm = page.getByRole("dialog", { name: "3Q를 삭제할까요?" });
+  await expect(confirm.getByText("이 쿼터 배치도 함께 지워져요")).toBeVisible();
+  await confirm.getByRole("button", { name: "삭제" }).click();
+
+  await expect(page.getByText("3Q를 삭제했어요")).toBeVisible();
+  await expect(quarterChips(page)).toHaveCount(n - 1);
+  await expect(quarterChips(page).nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(bar).toContainText("게시 안 된 변경 1개");
+  await expect.poll(async () => (await readGame(gameId)).pairs.length).toBe(n - 1);
+  const orders = [...new Set((await readPlacements(gameId)).map((p) => p.order))].sort((a, b) => a - b);
+  expect(orders).toEqual([0, 1, 2, 3, 4]);
+
+  // 새로고침해도 5쿼터
+  await page.reload();
+  await expect(quarterChips(page)).toHaveCount(n - 1);
+
+  // 보기 링크는 다시 게시하기 전까지 옛 게시본(6쿼터)
+  const anon = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const view = await anon.newPage();
+  const base = test.info().project.use.baseURL ?? "http://localhost:3000";
+  await view.goto(`${base}/s/${await readShareToken(gameId)}`);
+  await expect(quarterChips(view)).toHaveCount(n);
+  await anon.close();
 });
