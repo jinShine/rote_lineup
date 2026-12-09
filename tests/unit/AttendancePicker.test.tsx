@@ -594,6 +594,70 @@ describe("AttendancePicker 묶음", () => {
   });
 });
 
+describe("AttendancePicker 묶음 경합·판정", () => {
+  const row = (id: string, name: string, bundle: number | null, guest = false): AttendeeRow =>
+    guest ? { id, playerId: null, tempName: name, name, bundle } : { id, playerId: `p-${id}`, tempName: null, name, bundle };
+  const players = ["김민수", "이준호", "박서진", "최유리"].map((n, i) => player(`p-a${i}`, n));
+  it("묶지 않은 사람을 빼서 묶음이 너무 커지면 경고하고 [팀 추첨하기]가 비활성", async () => {
+    removeAttendee.mockResolvedValue({ ok: true, data: undefined });
+    // 2팀 · 6명에 3명 묶음은 가능(최대 3명) → 1명 빼서 5명이면 최대 3명이라 여전히 가능, 2명 빼면 4명 → 최대 2명
+    const user = setup({
+      players,
+      attendees: [row("a0", "김민수", 1), row("a1", "이준호", 1), row("a2", "박서진", 1), row("a3", "최유리", null), row("g1", "홍길동", null, true), row("g2", "용병", null, true)],
+    });
+    expect(screen.getByRole("link", { name: "팀 추첨하기" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "홍길동 빼기" }));
+    await user.click(screen.getByRole("button", { name: "용병 빼기" }));
+    expect(await screen.findByText("묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "팀 추첨하기" })).toBeDisabled();
+  });
+
+  it("기존 묶음에 합치면 합쳐진 인원으로 알린다", async () => {
+    bundleAttendees.mockResolvedValue({ ok: true, data: { bundleNo: 3 } });
+    const user = setup({
+      players,
+      attendees: [row("a0", "김민수", 1), row("a1", "이준호", 1), row("a2", "박서진", null), row("a3", "최유리", null), row("g1", "홍길동", null, true), row("g2", "용병", null, true)],
+    });
+    await user.click(screen.getByRole("button", { name: "🔗 같은 팀으로 묶기" }));
+    const sheet = screen.getByRole("dialog", { name: "같은 팀으로 묶기" });
+    await user.click(within(sheet).getByRole("checkbox", { name: /김민수/ }));
+    await user.click(within(sheet).getByRole("checkbox", { name: /박서진/ }));
+    await user.click(within(sheet).getByRole("button", { name: "2명 묶기" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("3명을 같은 팀으로 묶었어요"));
+    expect(screen.getByText("묶음 3 · 김민수, 박서진, 이준호")).toBeInTheDocument();
+  });
+
+  it("묶는 동안 끝난 참석자 추가 결과를 덮어쓰지 않는다(임시 행이 남지 않는다)", async () => {
+    let resolveBundle: (v: unknown) => void = () => {};
+    bundleAttendees.mockReturnValue(new Promise((r) => (resolveBundle = r)));
+    let resolveAdd: (v: unknown) => void = () => {};
+    addAttendees.mockReturnValue(new Promise((r) => (resolveAdd = r)));
+    const extra = player("p-x", "정하늘");
+    const user = setup({
+      players: [...players, extra],
+      attendees: [row("a0", "김민수", null), row("a1", "이준호", null), row("a2", "박서진", null), row("a3", "최유리", null)],
+    });
+    await user.click(screen.getByRole("button", { name: "🔗 같은 팀으로 묶기" }));
+    const sheet = screen.getByRole("dialog", { name: "같은 팀으로 묶기" });
+    await user.click(within(sheet).getByRole("checkbox", { name: /김민수/ }));
+    await user.click(within(sheet).getByRole("checkbox", { name: /이준호/ }));
+    await user.click(within(sheet).getByRole("button", { name: "2명 묶기" }));
+    // 묶기 응답 전에 다른 참석자 추가가 끝난다(시트 밖 상태 변화를 흉내: 체크박스는 시트 뒤라 직접 클릭)
+    screen.getByRole("checkbox", { name: /정하늘/, hidden: true }).click();
+    resolveAdd({ ok: true, data: { added: [{ id: "a9", playerId: "p-x", tempName: null, name: "정하늘", bundle: null }] } });
+    await waitFor(() => expect(summary()).toMatch(/^5명/));
+    resolveBundle({ ok: true, data: { bundleNo: 1 } });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(summary()).toMatch(/^5명/);
+    expect(screen.getByRole("checkbox", { name: /정하늘/ })).toHaveAttribute("aria-checked", "true");
+    expect(toast).toHaveBeenCalledWith("2명을 같은 팀으로 묶었어요");
+    // 임시 행이 남았다면 빼기가 pending: id로 removeAttendee를 부른다
+    removeAttendee.mockResolvedValue({ ok: true, data: undefined });
+    await user.click(screen.getByRole("checkbox", { name: /정하늘/ }));
+    expect(removeAttendee).toHaveBeenCalledWith("a9");
+  });
+});
+
 describe("AttendancePicker 게스트 '같이 온 사람'", () => {
   const players = [player("p1", "김민수"), player("p2", "이준호")];
   const attendees: AttendeeRow[] = [
@@ -636,7 +700,7 @@ describe("AttendancePicker 게스트 '같이 온 사람'", () => {
     await user.selectOptions(within(sheet).getByLabelText("같이 온 사람 (선택)"), "김민수");
     await user.type(within(sheet).getByLabelText("이름"), "홍길동{Enter}");
     await waitFor(() =>
-      expect(toast).toHaveBeenCalledWith("이렇게 묶으면 2팀을 고르게 나눌 수 없어요 · 한 팀은 최대 2명이에요"),
+      expect(toast).toHaveBeenCalledWith("홍길동님을 게스트로 추가했어요 · 이렇게 묶으면 2팀을 고르게 나눌 수 없어요 · 한 팀은 최대 2명이에요"),
     );
     expect(within(screen.getByRole("region", { name: /^게스트/ })).getByText("홍길동")).toBeInTheDocument();
     expect(screen.queryByText(/^묶음 1/)).toBeNull();

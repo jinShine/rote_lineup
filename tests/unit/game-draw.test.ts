@@ -146,3 +146,13 @@ describe("drawTeams bundle edge cases", () => {
     expect(seen.size).toBeGreaterThan(1);
   });
 });
+
+describe("drawTeams 묶음을 고르게 나눌 수 없을 때", () => {
+  it("throw하지 않고 묶음 없는 추첨과 같은 결과를 낸다", () => {
+    const ids = ["a", "b", "c", "d", "e", "f"];
+    // 2팀 6명에 4명 묶음 → 한 팀 최대 3명이라 불가
+    const bundles = new Map([["a", 1], ["b", 1], ["c", 1], ["d", 1]]);
+    const got = drawTeams(ids, 2, lcg(5), bundles);
+    expect(got).toEqual(drawTeams(ids, 2, lcg(5)));
+  });
+});

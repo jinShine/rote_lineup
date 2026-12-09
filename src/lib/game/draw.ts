@@ -61,12 +61,13 @@ function drawWithBundles(
 ): Record<TeamLabel, string[]> {
   const chunks = toChunks(ids, bundles);
   const caps = teamSizes(ids.length, teamCount);
+  const fit = packChunks(chunks.map((c) => c.length), caps);
+  // 고르게 나눌 수 없는 묶음(추첨 뒤 참석자 제외 등)이면 막다른 길을 만들지 않고 묶음 없이 뽑는다
+  if (!fit) return legacyDraw(ids, teamCount, rand);
   let placed: string[][][] | null = null;
   for (let attempt = 0; attempt < 50 && !placed; attempt++) placed = placeChunks(chunks, caps, rand);
   if (!placed) {
     // 무작위 배치가 계속 막히면 결정적 배치를 만들고 덩어리 순서만 섞는다
-    const fit = packChunks(chunks.map((c) => c.length), caps);
-    if (!fit) throw new Error("bundles cannot be balanced");
     placed = caps.map(() => []);
     chunks.forEach((c, i) => placed![fit[i]].push(c));
   }
@@ -86,6 +87,11 @@ export function drawTeams(
 ): Record<TeamLabel, string[]> {
   // 팀 수의 2배 미만이면 추첨 대상이 아니므로 묶음을 무시한다(checkBundles 판정 범위와 같다)
   if (bundles && bundles.size > 0 && ids.length >= teamCount * 2) return drawWithBundles(ids, teamCount, rand, bundles);
+  return legacyDraw(ids, teamCount, rand);
+}
+
+// 묶음 없는 추첨: 섞은 뒤 돌려 담는다
+function legacyDraw(ids: string[], teamCount: TeamCount, rand: () => number): Record<TeamLabel, string[]> {
   const shuffled = shuffle(ids, rand);
   const teams: Record<TeamLabel, string[]> = { A: [], B: [], C: [] };
   shuffled.forEach((id, i) => teams[LABELS[i % teamCount]].push(id));

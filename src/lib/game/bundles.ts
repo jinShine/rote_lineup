@@ -55,11 +55,11 @@ export function checkBundles(attendees: BundleInput[], teamCount: TeamCount): Bu
   return packChunks(chunks, teamSizes(n, teamCount)) ? { ok: true } : { ok: false, reason: "skewed", maxTeam };
 }
 
-// 고른 사람(ids)과 그들이 이미 속한 묶음 전원을 새 번호(최대+1)로 합친 결과. bundle_attendees RPC와 같은 규칙
-export function previewBundle<T extends BundleInput>(attendees: T[], ids: string[]): T[] {
+// 고른 사람(ids)과 그들이 이미 속한 묶음 전원을 새 번호(no, 생략하면 최대+1)로 합친 결과. bundle_attendees RPC와 같은 규칙
+export function previewBundle<T extends BundleInput>(attendees: T[], ids: string[], no?: number): T[] {
   const chosen = new Set(ids);
   const merged = new Set(attendees.filter((a) => chosen.has(a.id) && a.bundle != null).map((a) => a.bundle));
-  const next = Math.max(0, ...attendees.map((a) => a.bundle ?? 0)) + 1;
+  const next = no ?? Math.max(0, ...attendees.map((a) => a.bundle ?? 0)) + 1;
   return attendees.map((a) => (chosen.has(a.id) || (a.bundle != null && merged.has(a.bundle)) ? { ...a, bundle: next } : a));
 }
 

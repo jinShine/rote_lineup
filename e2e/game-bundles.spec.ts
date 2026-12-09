@@ -1,13 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { bundleAs, createGameAs, createTeamAs } from "./helpers/game";
-import { readBundles, seedAttendees, seedPlayers } from "./helpers/db";
+import { bundleAs, createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
+import { excludeAttendees, readBundles, seedAttendees, seedPlayers } from "./helpers/db";
 
 const SIX = ["김민수", "이준호", "박서진", "최유리", "정하늘", "강도윤"];
+const EIGHT = [...SIX, "윤서아", "한지민"];
 
 async function setupGame(name: string, attendees: string[]) {
   const teamId = await createTeamAs("owner", name);
-  await seedPlayers(teamId, SIX);
+  await seedPlayers(teamId, EIGHT);
   const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5 });
   await seedAttendees(gameId, teamId, attendees);
   return { teamId, gameId };
@@ -131,4 +132,25 @@ test("설정에서 3팀으로 바꿔 묶음이 너무 커지면 참석자 화면
   await page.getByRole("button", { name: "묶음 1 풀기" }).click();
   await expect(page.getByText("묶음 1을 풀었어요")).toBeVisible();
   await expect(page.getByRole("link", { name: "팀 추첨하기" })).toBeVisible();
+});
+
+test("추첨 뒤 참석자가 제외돼 묶음이 고르지 않게 돼도 확정된 팀은 그대로 보이고 다시 추첨·저장할 수 있다", async ({ page }) => {
+  const { teamId, gameId } = await setupGame("묶음 확정 FC", EIGHT);
+  // 2팀 8명에 4명 묶음은 가능(한 팀 최대 4명)
+  await bundleAs("owner", gameId, ["김민수", "이준호", "박서진", "최유리"]);
+  await drawGameAs("owner", gameId);
+  // 묶이지 않은 2명을 제외 → 6명, 한 팀 최대 3명이라 묶음 4명은 고르게 나눌 수 없다
+  await excludeAttendees(gameId, ["윤서아", "한지민"]);
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/draw`);
+
+  await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
+  await expect(page.getByText("묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요")).toHaveCount(0);
+
+  // [다시 추첨]이 막다른 길이 되지 않는다(묶음 없이 뽑는다)
+  await page.getByRole("button", { name: "↻ 다시 추첨" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "다시 추첨" }).click();
+  await expect(page.getByRole("group", { name: "A팀" }).getByText("3명")).toBeVisible();
+  await page.getByRole("button", { name: "라인업 짜기" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
 });

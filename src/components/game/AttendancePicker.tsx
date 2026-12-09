@@ -26,7 +26,7 @@ import {
 import type { PasteItem, RosterEntry } from "@/lib/names";
 import { NAME_MAX, normalizeName } from "@/lib/validate";
 import { useServerRev } from "@/lib/game/useServerRev";
-import { bundleFailCopy, checkBundles, dropLonelyBundles } from "@/lib/game/bundles";
+import { bundleFailCopy, checkBundles, dropLonelyBundles, previewBundle } from "@/lib/game/bundles";
 import type { TeamCount } from "@/lib/game/formats";
 import { withObject } from "@/lib/game/periods";
 
@@ -70,11 +70,8 @@ const unbalancedText = (f: BundleUnbalanced) => {
   return `${c.title} · ${c.reason}`;
 };
 
-// 고른 사람과 그들의 기존 묶음 전원을 새 번호로 바꾼다(bundle_attendees RPC와 같은 규칙)
-function applyBundle(rows: AttendeeRow[], ids: string[], no: number): AttendeeRow[] {
-  const merged = new Set(rows.filter((r) => ids.includes(r.id) && r.bundle != null).map((r) => r.bundle));
-  return rows.map((r) => (ids.includes(r.id) || (r.bundle != null && merged.has(r.bundle)) ? { ...r, bundle: no } : r));
-}
+// 묶은 뒤 그 묶음의 인원
+const bundleSize = (rows: AttendeeRow[], no: number) => rows.filter((r) => r.bundle === no).length;
 
 function reasonMessage(reason: string): string {
   if (reason === "duplicate_name") return DUP_MSG;
@@ -287,11 +284,12 @@ export function AttendancePicker({
     const b = await bundleAttendees(gameId, ids);
     if (b.ok) {
       const no = b.data.bundleNo;
-      const size = applyBundle([...rows, ...added], ids, no).filter((r) => r.bundle === no).length;
-      setRows((cur) => applyBundle(cur, ids, no));
-      toast(`${guestMsg} · ${size}명을 같은 팀으로 묶었어요`);
+      // 기다리는 동안 다른 변경(참석자 추가 등)이 끝났을 수 있으므로 상태는 최신 값에 묶음만 덧입힌다.
+      // 인원(알림 문구)은 묶음 구성만 보면 되므로 이 화면이 아는 값으로 센다
+      setRows((cur) => previewBundle(cur, ids, no));
+      toast(`${guestMsg} · ${bundleSize(previewBundle([...rows, ...added], ids, no), no)}명을 같은 팀으로 묶었어요`);
     } else if (b.reason === "bundles_unbalanced") {
-      toast(unbalancedText(b as BundleUnbalanced));
+      toast(`${guestMsg} · ${unbalancedText(b as BundleUnbalanced)}`);
     } else {
       toast(`${guestMsg} · 묶지는 못했어요. 다시 묶어주세요`);
       if (b.reason === "already_drawn" || b.reason === "invalid_attendee") router.refresh();
@@ -314,10 +312,12 @@ export function AttendancePicker({
       if (res.reason === "bundles_unbalanced" || res.reason === "invalid_attendee") router.refresh();
       return res.reason === "bundles_unbalanced" ? unbalancedText(res as BundleUnbalanced) : reasonMessage(res.reason);
     }
-    const next = applyBundle(rows, ids, res.data.bundleNo);
-    setRows(next);
+    const no = res.data.bundleNo;
+    // 기다리는 동안 끝난 다른 변경(참석자 추가 등)을 덮어쓰지 않게 최신 상태에 묶음만 덧입힌다.
+    // 인원(알림 문구)은 묶음 구성만 보면 되므로 이 화면이 아는 값으로 센다
+    setRows((cur) => previewBundle(cur, ids, no));
     setBundleOpen(false);
-    toast(`${next.filter((r) => r.bundle === res.data.bundleNo).length}명을 같은 팀으로 묶었어요`);
+    toast(`${bundleSize(previewBundle(rows, ids, no), no)}명을 같은 팀으로 묶었어요`);
     return null;
   };
 

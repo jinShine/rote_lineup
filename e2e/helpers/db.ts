@@ -255,3 +255,13 @@ export async function readBundles(gameId: string): Promise<Record<string, number
   if (error) throw error;
   return Object.fromEntries((data ?? []).map((a) => [a.name_snapshot, a.bundle_no]));
 }
+
+// 테스트 전용: 참석자를 제외 상태로 만든다(추첨 뒤 제외를 흉내)
+export async function excludeAttendees(gameId: string, names: string[]) {
+  const { error } = await admin()
+    .from("attendees")
+    .update({ excluded_at: new Date().toISOString() })
+    .eq("game_id", gameId)
+    .in("name_snapshot", names);
+  if (error) throw error;
+}

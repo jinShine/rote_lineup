@@ -79,8 +79,10 @@ async function Draw({ params }: { params: Params }) {
     );
   }
 
-  // 묶음 때문에 팀을 고르게 나눌 수 없으면 추첨하지 않는다(참석자 화면과 같은 판정)
-  if (!checkBundles(attendees, teamCount).ok) {
+  // 추첨 전에만: 묶음 때문에 팀을 고르게 나눌 수 없으면 추첨하지 않는다(참석자 화면과 같은 판정).
+  // 확정된 추첨은 묶음을 풀 수 없으므로 판정하지 않고 그대로 보여준다
+  const committed = rows.some((a) => a.side_id !== null);
+  if (!committed && !checkBundles(attendees, teamCount).ok) {
     return (
       <>
         {header}
@@ -102,7 +104,6 @@ async function Draw({ params }: { params: Params }) {
 
   // 확정된 추첨이 있으면 그대로, 없으면 여기서 새로 뽑는다(저장은 [라인업 짜기]에서)
   const labelOf = new Map((sides ?? []).map((s) => [s.id, s.label as TeamLabel]));
-  const committed = rows.some((a) => a.side_id !== null);
   let initial: Record<TeamLabel, string[]>;
   if (committed) {
     initial = { A: [], B: [], C: [] };
