@@ -80,7 +80,6 @@ body {
     border-radius: 18px;
     border: 1px solid #1c3424;
     background: radial-gradient(ellipse at 50% 50%, #17321f, #0e2015);
-    touch-action: none;
   }
   .pitch.soccer {
     height: 470px;

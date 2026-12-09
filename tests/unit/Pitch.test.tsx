@@ -119,4 +119,32 @@ describe("Pitch", () => {
     drag(token("박서진"), [140, 300], [60, 300]);
     expect(onMove).not.toHaveBeenCalled();
   });
+
+  it("읽기 전용이면 경기장과 선수 원 어디에도 touch-action: none이 없고 포인터를 잡지 않는다", () => {
+    const capture = vi.fn();
+    HTMLElement.prototype.setPointerCapture = capture;
+    setup({ editable: false });
+    const pitch = screen.getByTestId("pitch");
+    expect(pitch.style.touchAction).not.toBe("none");
+    expect(pitch.className).not.toContain("touch-action");
+    for (const el of [token("김민수"), token("박서진")]) {
+      expect(el.style.touchAction).not.toBe("none");
+      expect(el.className).not.toContain("touch-action");
+    }
+    fireEvent.pointerDown(token("김민수"), { pointerId: 1, clientX: 100, clientY: 20, button: 0 });
+    expect(capture).not.toHaveBeenCalled();
+    delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
+  });
+
+  it("편집 가능하면 선수 원에만 touch-action: none이 있고 누르면 포인터를 잡는다", () => {
+    const capture = vi.fn();
+    HTMLElement.prototype.setPointerCapture = capture;
+    setup();
+    expect(screen.getByTestId("pitch").style.touchAction).not.toBe("none");
+    expect(token("김민수").style.touchAction).toBe("none");
+    expect(token("박서진").style.touchAction).toBe("none");
+    fireEvent.pointerDown(token("김민수"), { pointerId: 1, clientX: 100, clientY: 20, button: 0 });
+    expect(capture).toHaveBeenCalledWith(1);
+    delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
+  });
 });

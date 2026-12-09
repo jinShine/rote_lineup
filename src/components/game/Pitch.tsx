@@ -63,6 +63,8 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
 
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>, t: PitchToken) => {
     justDragged.current = false;
+    // 읽기 전용이면 끌기를 시작하지 않는다(포인터를 잡지 않아 페이지 스크롤을 막지 않는다)
+    if (!editable) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const rect = pitchRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -160,10 +162,11 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerCancel}
               onClick={() => onClick(t.attendeeId)}
-              className={`absolute flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 select-none flex-col items-center gap-[3px] px-1 py-0.5 [-webkit-touch-callout:none] [touch-action:none] ${
+              className={`absolute flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 select-none flex-col items-center gap-[3px] px-1 py-0.5 [-webkit-touch-callout:none] ${
                 dragging ? "z-10 cursor-grabbing" : `z-[3] ${editable ? "cursor-grab" : ""}`
               }`}
-              style={{ left: `${left}%`, top: `${top}%` }}
+              // 끌 수 있는 선수 원에서만 터치 스크롤을 막는다. 경기장 나머지 영역에서는 페이지가 스크롤된다
+              style={{ left: `${left}%`, top: `${top}%`, touchAction: editable ? "none" : undefined }}
             >
               <span
                 className={`relative flex items-center justify-center rounded-full border-2 border-white/35 font-black shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-transform ${
