@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -39,7 +39,7 @@ type Props = {
   drawn: boolean;
   // 추첨 되돌리기 확인 문구에 쓰는 쿼터 수
   quarterCount?: number;
-  // 임시 이름 중복 검사용 팀원 이름(보관 포함). 생략하면 players 이름
+  // 게스트 이름 중복 검사용 팀원 이름(보관 포함). 생략하면 players 이름
   playerNames?: string[];
   // 서버 리비전(games.draft_rev). 바뀌면 참석자 목록을 서버 값으로 다시 맞춘다
   serverRev: number;
@@ -72,10 +72,11 @@ export function AttendancePicker({
 }: Props) {
   const router = useRouter();
   const toast = useToast();
-  // 붙여넣기 칸을 비우려고 추가에 성공할 때마다 바꾼다
-  const [pasteKey, setPasteKey] = useState(0);
   // 숨겨진(Activity) 화면도 DOM에 남으므로 고정 id 대신 useId
-  const pasteTitleId = useId();
+  const guestTitleId = useId();
+  // 투표 명단 붙여넣기 · 게스트 추가 시트. 시트는 닫히면 내용을 지우므로 다시 열면 빈 칸이다
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [guestOpen, setGuestOpen] = useState(false);
   const [rows, setRows] = useState<AttendeeRow[]>(attendees);
   // 서버 리비전이 바뀌면(router.refresh로 다른 사람의 변경을 받거나 다른 화면에서 돌아옴) 서버 목록으로 다시 맞춘다
   useServerRev(serverRev, () => setRows(attendees));
@@ -85,6 +86,17 @@ export function AttendancePicker({
   // 추첨 되돌리기 확인 시트
   const [undoOpen, setUndoOpen] = useState(false);
   const [undoing, setUndoing] = useState(false);
+
+  // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 열려 있던 시트를 닫는다. 돌아왔을 때 시트가 떠 있지 않게
+  useLayoutEffect(
+    () => () => {
+      setPasteOpen(false);
+      setGuestOpen(false);
+      setRenaming(null);
+      setUndoOpen(false);
+    },
+    [],
+  );
 
   const byPlayer = useMemo(() => {
     const m = new Map<string, AttendeeRow>();
@@ -150,7 +162,7 @@ export function AttendancePicker({
     }
   };
 
-  // [전체 해제]: 팀원 참석자를 한 번의 호출로 뺀다(임시 선수는 남긴다). 실패하면 되돌린다
+  // [전체 해제]: 팀원 참석자를 한 번의 호출로 뺀다(게스트는 남긴다). 실패하면 되돌린다
   const removeAllMembers = async () => {
     const targets = rows.filter((r) => r.playerId !== null && !r.id.startsWith("pending:"));
     if (targets.length === 0) return;
@@ -172,7 +184,7 @@ export function AttendancePicker({
     else void addPlayers([p]);
   };
 
-  // 지난 경기 참석자와 정확히 같게 맞춘다(임시 선수는 그대로 둔다)
+  // 지난 경기 참석자와 정확히 같게 맞춘다(게스트는 그대로 둔다)
   const pickLast = () => {
     const want = new Set(lastIds);
     void addPlayers(players.filter((p) => want.has(p.id) && !byPlayer.has(p.id)));
@@ -192,7 +204,26 @@ export function AttendancePicker({
     const added = res.data.added;
     setRows((cur) => [...cur.filter((r) => !added.some((a) => a.id === r.id)), ...added]);
     toast(added.length > 0 ? `${added.length}명을 참석자로 추가했어요` : "이미 모두 참석자예요");
-    setPasteKey((k) => k + 1);
+    setPasteOpen(false);
+  };
+
+  // 게스트 한 명 추가(같은 addAttendees의 temps). 오류 문구는 시트가 보여준다
+  const addGuest = async (name: string): Promise<string | null> => {
+    const res = await addAttendees(gameId, [], [name]);
+    if (!res.ok) {
+      if (res.reason === "already_drawn") {
+        setGuestOpen(false);
+        failed(res.reason);
+        return null;
+      }
+      if (res.reason === "duplicate_name") router.refresh();
+      return reasonMessage(res.reason);
+    }
+    const added = res.data.added;
+    setRows((cur) => [...cur.filter((r) => !added.some((a) => a.id === r.id)), ...added]);
+    setGuestOpen(false);
+    toast(`${added[0]?.name ?? name}님을 게스트로 추가했어요`);
+    return null;
   };
 
   // 추첨을 되돌리고(팀 배정·배치 삭제) 이 화면을 새로 불러와 편집 상태로 돌아온다
@@ -213,11 +244,11 @@ export function AttendancePicker({
   const unpicked = activePlayers.filter((p) => !byPlayer.has(p.id));
   const memberCount = rows.filter((r) => r.playerId !== null).length;
 
-  // "참석자 N명 / 팀원 M명" + [전체 선택] [전체 해제]. 추첨 뒤·저장 중에는 비활성
+  // "참석 N명 / 팀원 M명" + [전체 선택] [전체 해제]. 추첨 뒤·저장 중에는 비활성
   const bulkRow = (
-    <div className="mb-1 flex min-h-11 items-center gap-2">
+    <div className="mb-1 mt-1 flex min-h-11 items-center gap-2">
       <span data-testid="attend-counts" className="text-[13px] text-sub">
-        참석자 <b className="text-text">{count}명</b> / 팀원 {activePlayers.length}명
+        참석 <b className="text-text">{count}명</b> / 팀원 {activePlayers.length}명
       </span>
       <span className="flex-1" />
       <TextAction disabled={drawn || anyBusy || unpicked.length === 0} onClick={() => void addPlayers(unpicked)}>
@@ -226,6 +257,18 @@ export function AttendancePicker({
       <TextAction disabled={drawn || anyBusy || memberCount === 0} onClick={() => void removeAllMembers()}>
         전체 해제
       </TextAction>
+    </div>
+  );
+
+  // [📋 투표 명단 붙여넣기] [＋ 게스트 추가]. 추첨 뒤에는 다른 참석자 편집처럼 비활성
+  const addRow = (
+    <div className="mb-3 grid grid-cols-2 gap-2">
+      <AddButton icon="📋" disabled={drawn} onClick={() => setPasteOpen(true)}>
+        투표 명단 붙여넣기
+      </AddButton>
+      <AddButton icon="＋" disabled={drawn} onClick={() => setGuestOpen(true)}>
+        게스트 추가
+      </AddButton>
     </div>
   );
 
@@ -250,6 +293,7 @@ export function AttendancePicker({
               </button>
             </div>
             {bulkRow}
+            {addRow}
             <ul className="divide-y divide-line">
               {rows.map((r) => {
                 const p = r.playerId ? players.find((x) => x.id === r.playerId) : undefined;
@@ -259,7 +303,7 @@ export function AttendancePicker({
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 text-[15px] font-semibold">
                         <span className="truncate">{r.name}</span>
-                        {r.tempName !== null && <Chip>임시</Chip>}
+                        {r.tempName !== null && <Chip>게스트</Chip>}
                       </span>
                       {p && <span className="block text-xs text-sub">{p.mainPos ?? "포지션 미정"}</span>}
                     </span>
@@ -270,23 +314,8 @@ export function AttendancePicker({
           </>
         ) : (
           <>
-            <section aria-labelledby={pasteTitleId} className="mb-4">
-              <h2 id={pasteTitleId} className="mt-1 text-sm font-extrabold">
-                투표 결과 붙여넣기
-              </h2>
-              <p className="mt-0.5 break-keep text-[13px] text-sub">카톡·밴드 투표 명단을 붙여넣으면 자동으로 체크돼요</p>
-              <PasteResolver
-                key={pasteKey}
-                roster={roster}
-                takenNames={takenNames}
-                matchRoster
-                submitPlacement="inline"
-                submitLabel={(n) => `${n}명 참석자로 추가`}
-                onSubmit={onPaste}
-              />
-            </section>
-
             {bulkRow}
+            {addRow}
             <div className="mb-1 flex min-h-11 items-center gap-2">
               <span className="text-[13px] text-sub">팀원 명단 · 다음 경기에도 그대로</span>
               <span className="flex-1" />
@@ -297,9 +326,9 @@ export function AttendancePicker({
               )}
             </div>
 
-            {visiblePlayers.length === 0 && tempRows.length === 0 ? (
+            {visiblePlayers.length === 0 ? (
               <p className="mt-2 rounded-[18px] border border-line bg-card p-4 text-center text-[13px] text-sub">
-                아직 등록된 팀원이 없어요. 붙여넣기로 참석자를 추가하세요.
+                아직 등록된 팀원이 없어요. 투표 명단을 붙여넣거나 게스트를 추가하세요.
               </p>
             ) : (
               <ul className="divide-y divide-line">
@@ -336,22 +365,34 @@ export function AttendancePicker({
                     </li>
                   );
                 })}
-                {tempRows.map((r) => (
-                  <li key={r.id} className="flex min-h-14 items-center gap-3 px-1 py-2">
-                    <Avatar />
-                    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
-                      <span className="truncate">{r.name}</span>
-                      <Chip>임시</Chip>
-                    </span>
-                    <TextAction label={`${r.name} 이름 수정`} onClick={() => setRenaming(r)}>
-                      이름 수정
-                    </TextAction>
-                    <TextAction label={`${r.name} 빼기`} onClick={() => void removeRows([r])}>
-                      빼기
-                    </TextAction>
-                  </li>
-                ))}
               </ul>
+            )}
+
+            {/* 팀원이 아닌 참석자(이번 경기에만 오는 게스트) */}
+            {tempRows.length > 0 && (
+              <section aria-labelledby={guestTitleId} className="mt-5">
+                <h2 id={guestTitleId} className="mb-1 flex min-h-11 items-center text-[13px] font-bold text-sub">
+                  게스트
+                  <span className="ml-1.5 font-semibold">{tempRows.length}명</span>
+                </h2>
+                <ul className="divide-y divide-line">
+                  {tempRows.map((r) => (
+                    <li key={r.id} className="flex min-h-14 items-center gap-3 px-1 py-2">
+                      <Avatar />
+                      <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
+                        <span className="truncate">{r.name}</span>
+                        <Chip>게스트</Chip>
+                      </span>
+                      <TextAction label={`${r.name} 이름 수정`} onClick={() => setRenaming(r)}>
+                        이름 수정
+                      </TextAction>
+                      <TextAction label={`${r.name} 빼기`} onClick={() => void removeRows([r])}>
+                        빼기
+                      </TextAction>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
           </>
         )}
@@ -383,6 +424,23 @@ export function AttendancePicker({
         onCancel={() => setUndoOpen(false)}
         onConfirm={undoDraw}
       />
+
+      <Sheet open={pasteOpen} onClose={() => setPasteOpen(false)} title="투표 명단 붙여넣기">
+        <p className="break-keep text-[13px] text-sub">카톡·밴드 투표 명단을 그대로 붙여넣으세요</p>
+        <PasteResolver
+          roster={roster}
+          takenNames={takenNames}
+          matchRoster
+          variant="attend"
+          submitPlacement="inline"
+          submitLabel={(n) => `${n}명 참석 처리`}
+          onSubmit={onPaste}
+        />
+      </Sheet>
+
+      {guestOpen && (
+        <GuestSheet taken={takenNames} onClose={() => setGuestOpen(false)} onAdd={addGuest} />
+      )}
 
       {renaming && (
         <RenameSheet
@@ -451,6 +509,103 @@ function TextAction({
   );
 }
 
+// 참석자 추가 버튼(아이콘 + 글자). 터치 대상 44px 이상
+function AddButton({
+  icon,
+  disabled,
+  onClick,
+  children,
+}: {
+  icon: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex min-h-12 items-center justify-center gap-1.5 rounded-[14px] border border-line bg-card px-2 text-[13px] font-extrabold text-text transition-transform active:scale-[0.98] disabled:opacity-40"
+    >
+      <span aria-hidden="true" className="text-base leading-none">
+        {icon}
+      </span>
+      <span className="break-keep">{children}</span>
+    </button>
+  );
+}
+
+// 게스트 한 명 추가. 이름 규칙(길이·팀원/다른 참석자와 중복)은 이름 수정과 같다.
+// 나중에 "누구랑 같이 왔나요?" 칸이 이름 칸 아래에 들어온다
+function GuestSheet({
+  taken,
+  onClose,
+  onAdd,
+}: {
+  taken: Set<string>;
+  onClose: () => void;
+  // 실패하면 시트에 보여줄 문구, 성공하면 null(시트는 부모가 닫는다)
+  onAdd: (name: string) => Promise<string | null>;
+}) {
+  const [name, setName] = useState("");
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const inputId = useId();
+  const clean = normalizeName(name);
+  const dup = taken.has(clean);
+  const invalid = clean.length === 0 || clean.length > NAME_MAX;
+  const error = dup ? DUP_MSG : serverError;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (dup || invalid || saving) return;
+    setSaving(true);
+    setServerError(null);
+    const message = await onAdd(clean);
+    setSaving(false);
+    if (message) setServerError(message);
+  };
+
+  return (
+    <Sheet open onClose={onClose} title="게스트 추가">
+      <form onSubmit={submit}>
+        <p className="mb-3 text-[13px] text-sub">이번 경기에만 오는 게스트예요</p>
+        <label htmlFor={inputId} className="mb-1.5 block text-xs font-bold text-sub">
+          이름
+        </label>
+        <input
+          id={inputId}
+          value={name}
+          maxLength={NAME_MAX}
+          autoComplete="off"
+          enterKeyHint="done"
+          aria-invalid={dup}
+          onChange={(e) => {
+            setName(e.target.value.normalize("NFC"));
+            setServerError(null);
+          }}
+          className="h-12 w-full rounded-xl border border-line bg-bg2 px-3 text-base text-text outline-none focus:border-lime/60"
+        />
+        {error && (
+          <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
+            <span aria-hidden="true">⚠ </span>
+            {error}
+          </p>
+        )}
+        <div className="mt-4 flex gap-2">
+          <Button variant="secondary" className="w-2/5! shrink-0" onClick={onClose}>
+            취소
+          </Button>
+          <Button type="submit" variant="primary" disabled={dup || invalid || saving}>
+            추가
+          </Button>
+        </div>
+      </form>
+    </Sheet>
+  );
+}
+
 function RenameSheet({
   row,
   taken,
@@ -486,7 +641,7 @@ function RenameSheet({
 
   return (
     <Sheet open onClose={onClose} title="이름 수정">
-      <p className="mb-3 text-[13px] text-sub">이번 경기에만 쓰는 임시 선수 이름이에요.</p>
+      <p className="mb-3 text-[13px] text-sub">이번 경기에만 오는 게스트 이름이에요.</p>
       <label htmlFor={inputId} className="mb-1.5 block text-xs font-bold text-sub">
         이름
       </label>

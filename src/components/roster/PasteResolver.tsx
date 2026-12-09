@@ -24,6 +24,9 @@ type Props = {
   placeholder?: string;
   // fixed: 화면 아래 고정 CTA(팀원 등록). inline: 목록 바로 아래(참석자 화면처럼 하단 CTA가 따로 있을 때)
   submitPlacement?: "fixed" | "inline";
+  // roster: 팀원 등록(한 목록). attend: 참석자 붙여넣기 시트 — [이름 확인], "체크될 팀원"/"팀원에 없는 이름"으로 나누고
+  // 팀원에 없는 이름은 게스트(기본) 또는 팀원 연결을 고른다
+  variant?: "roster" | "attend";
 };
 
 // 서버·DB와 같은 이름 길이 제한
@@ -40,7 +43,9 @@ export function PasteResolver({
   onSubmit,
   placeholder = "예) 김민수, 이준호",
   submitPlacement = "fixed",
+  variant = "roster",
 }: Props) {
+  const attend = variant === "attend";
   // 보존된(Activity) 다른 화면의 붙여넣기 칸과 id가 겹치지 않게 한다
   const rawId = useId();
   const [raw, setRaw] = useState("");
@@ -48,6 +53,8 @@ export function PasteResolver({
   const [serverTaken, setServerTaken] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // [팀원과 연결]을 눌러 팀원 고르기 칸을 연 카드(attend)
+  const [linking, setLinking] = useState<Set<string>>(new Set());
 
   const normalizedRoster = useMemo(() => roster.map((r) => ({ ...r, displayName: nfc(r.displayName) })), [roster]);
   const taken = useMemo(() => {
@@ -68,12 +75,30 @@ export function PasteResolver({
   const preview = () => {
     setItems(parsePaste(nfc(raw), normalizedRoster, { matchRoster }));
     setServerTaken(new Set());
+    setLinking(new Set());
     setError(null);
   };
 
   const patch = (key: string, next: Partial<PasteItem>) =>
     setItems((cur) => cur?.map((i) => (i.key === key ? { ...i, ...next } : i)) ?? null);
   const remove = (key: string) => setItems((cur) => cur?.filter((i) => i.key !== key) ?? null);
+  const setLinkOpen = (key: string, on: boolean) =>
+    setLinking((cur) => {
+      const next = new Set(cur);
+      if (on) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  // 연결 취소: 후보가 있던 이름은 다시 확인 카드로, 팀원에 없던 이름은 게스트로 돌아간다
+  const unlink = (item: PasteItem) => {
+    setLinkOpen(item.key, false);
+    patch(item.key, { choice: item.candidates.length > 0 ? null : { kind: "new" }, name: item.raw });
+  };
+  // 이 붙여넣기의 다른 카드가 이미 고른 팀원은 연결 후보에서 뺀다
+  const linkable = (item: PasteItem) =>
+    normalizedRoster.filter(
+      (r) => !list.some((o) => o.key !== item.key && o.choice?.kind === "member" && o.choice.playerId === r.id),
+    );
 
   // 같은 붙여넣기의 다른 새 이름도 추천 후보에서 뺀다
   const takenFor = (item: PasteItem) => {
@@ -97,6 +122,175 @@ export function PasteResolver({
     }
   };
 
+  // 카드 한 장. 확인 필요 / 팀원 연결 / 새 이름(팀원 등록은 새 팀원, 참석자는 게스트)
+  const card = (item: PasteItem) => {
+    // 후보가 있고 아직 고르지 않음: 확인 필요
+    if (item.choice === null) {
+      const one = item.candidates.length === 1;
+      return (
+        <li key={item.key} className="mt-2 rounded-[14px] border border-warn/45 bg-card px-3 py-2.5">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <Avatar size="sm" />
+            <span className="min-w-0 flex-1 truncate">{item.raw}</span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-warn/45 bg-warn/15 px-2 py-1 text-[11px] font-bold text-warn">
+              <span aria-hidden="true">!</span>확인 필요
+            </span>
+          </div>
+          <p className="mb-2 mt-1.5 text-xs text-sub">
+            {one ? (
+              <>
+                팀원 <b className="text-text">{item.candidates[0].displayName}</b>님인가요?
+              </>
+            ) : (
+              `같은 이름의 팀원이 ${item.candidates.length}명 있어요. 누구인가요?`
+            )}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {item.candidates.map((c) => (
+              <ActionButton
+                key={c.id}
+                primary
+                onClick={() => patch(item.key, { choice: { kind: "member", playerId: c.id }, name: c.displayName })}
+              >
+                {one ? "맞아요" : c.displayName}
+              </ActionButton>
+            ))}
+            <ActionButton onClick={() => patch(item.key, { choice: { kind: "new" }, name: item.raw })}>다른 사람이에요</ActionButton>
+          </div>
+        </li>
+      );
+    }
+
+    // 기존 팀원과 연결됨
+    if (item.choice.kind === "member") {
+      // 팀원에 없던 이름을 직접 연결했으면 붙여넣은 원래 이름도 함께 보여준다
+      const linked = attend && item.candidates.length === 0;
+      return (
+        <li key={item.key} className="mt-2 rounded-[14px] border border-line bg-card px-3 py-2.5">
+          <div className="flex items-center gap-2 text-sm font-bold">
+            <Avatar size="sm" />
+            <span className="min-w-0 flex-1 truncate">
+              {item.name}
+              {linked && <span className="ml-1.5 text-xs font-semibold text-sub">← {item.raw}</span>}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-lime/30 bg-lime-dim px-2 py-1 text-[11px] font-bold text-lime">
+              <span aria-hidden="true">✓</span>팀원
+            </span>
+            <button
+              type="button"
+              aria-label={attend ? `${item.raw} 연결 취소` : undefined}
+              onClick={() => unlink(item)}
+              className="min-h-11 rounded-full px-2.5 text-[11px] font-bold text-sub"
+            >
+              취소
+            </button>
+          </div>
+        </li>
+      );
+    }
+
+    // 새 이름(이름 수정 가능). 겹치면 오류 카드
+    const bad = conflicts.has(item.key);
+    const empty = item.name === "";
+    const long = item.name.length > NAME_MAX;
+    const t = takenFor(item);
+    const first = suggestName(item.name || item.raw, t);
+    const nameId = `${rawId}-name-${item.key}`;
+    const linkOpen = linking.has(item.key);
+    const options = attend ? linkable(item) : [];
+    return (
+      <li key={item.key} className={`mt-2 rounded-[14px] border bg-card px-3 py-2.5 ${bad || empty || long ? "border-danger/55" : "border-line"}`}>
+        <div className="flex items-center gap-2 text-sm font-bold">
+          <Avatar size="sm" />
+          <input
+            id={nameId}
+            aria-label={`${item.raw} 이름`}
+            maxLength={NAME_MAX}
+            aria-invalid={bad || empty || long}
+            value={items?.find((o) => o.key === item.key)?.name ?? item.name}
+            onChange={(e) => patch(item.key, { name: nfc(e.target.value) })}
+            className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-bg2 px-2 text-base text-text outline-none focus:border-lime/60"
+          />
+          <span className="rounded-full border border-line bg-card2 px-2 py-1 text-[11px] font-bold text-sub">
+            {matchRoster || attend ? "게스트" : "새 팀원"}
+          </span>
+          <button type="button" onClick={() => remove(item.key)} className="min-h-11 rounded-full px-2.5 text-[11px] font-bold text-sub">
+            빼기
+          </button>
+        </div>
+        {attend && options.length > 0 && (
+          <>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <ActionButton primary={!linkOpen} pressed={!linkOpen} onClick={() => setLinkOpen(item.key, false)}>
+                {!linkOpen && <span aria-hidden="true">✓ </span>}게스트로 추가
+              </ActionButton>
+              <ActionButton primary={linkOpen} pressed={linkOpen} onClick={() => setLinkOpen(item.key, true)}>
+                {linkOpen && <span aria-hidden="true">✓ </span>}팀원과 연결
+              </ActionButton>
+            </div>
+            {linkOpen && (
+              <select
+                aria-label={`${item.raw} → 연결할 팀원`}
+                value=""
+                onChange={(e) => {
+                  const r = options.find((o) => o.id === e.target.value);
+                  if (!r) return;
+                  setLinkOpen(item.key, false);
+                  patch(item.key, { choice: { kind: "member", playerId: r.id }, name: r.displayName });
+                }}
+                className="mt-1.5 min-h-11 w-full rounded-lg border border-line bg-bg2 px-2 text-base text-text outline-none focus:border-lime/60"
+              >
+                <option value="" disabled>
+                  누구인가요? 팀원을 고르세요
+                </option>
+                {options.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.displayName}
+                  </option>
+                ))}
+              </select>
+            )}
+          </>
+        )}
+        {empty && (
+          <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
+            <span aria-hidden="true">⚠ </span>이름을 입력해주세요.
+          </p>
+        )}
+        {long && (
+          <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
+            <span aria-hidden="true">⚠ </span>이름은 {NAME_MAX}자 이하로 줄여주세요. (지금 {item.name.length}자)
+          </p>
+        )}
+        {bad && (
+          <>
+            <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
+              <span aria-hidden="true">⚠ </span>이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <ActionButton primary onClick={() => patch(item.key, { name: first })}>
+                {first}
+              </ActionButton>
+              <ActionButton
+                onClick={() => {
+                  const el = document.getElementById(nameId) as HTMLInputElement | null;
+                  el?.focus();
+                  el?.select();
+                }}
+              >
+                직접 입력
+              </ActionButton>
+            </div>
+          </>
+        )}
+      </li>
+    );
+  };
+
+  // attend: 팀원으로 체크될 이름(확인 필요 포함)과 팀원에 없는 이름(게스트)으로 나눈다
+  const memberItems = list.filter((i) => i.choice?.kind !== "new");
+  const unknownItems = list.filter((i) => i.choice?.kind === "new");
+
   return (
     <div>
       <label htmlFor={rawId} className="sr-only">
@@ -110,136 +304,22 @@ export function PasteResolver({
         className="mt-3.5 min-h-24 w-full resize-none rounded-[14px] border border-line bg-card p-3 text-base text-text outline-none placeholder:text-mute focus:border-lime/60"
       />
       <Button variant="secondary" size="sm" className="mt-2" disabled={raw.trim() === ""} onClick={preview}>
-        미리보기
+        {attend ? "이름 확인" : "미리보기"}
       </Button>
 
       {items && items.length === 0 && <p className="mt-4 text-[13px] text-sub">이름을 찾지 못했어요. 쉼표나 줄바꿈으로 나눠 붙여넣어 주세요.</p>}
 
       {list.length > 0 && (
         <>
-          <div className="mb-2 mt-[18px] text-xs font-bold text-sub">적용 전에 확인하세요</div>
-          <ul className={submitPlacement === "fixed" ? "pb-28" : ""}>
-            {list.map((item) => {
-              // 후보가 있고 아직 고르지 않음: 확인 필요
-              if (item.choice === null) {
-                const one = item.candidates.length === 1;
-                return (
-                  <li key={item.key} className="mt-2 rounded-[14px] border border-warn/45 bg-card px-3 py-2.5">
-                    <div className="flex items-center gap-2 text-sm font-bold">
-                      <Avatar size="sm" />
-                      <span className="min-w-0 flex-1 truncate">{item.raw}</span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-warn/45 bg-warn/15 px-2 py-1 text-[11px] font-bold text-warn">
-                        <span aria-hidden="true">!</span>확인 필요
-                      </span>
-                    </div>
-                    <p className="mb-2 mt-1.5 text-xs text-sub">
-                      {one ? (
-                        <>
-                          팀원 <b className="text-text">{item.candidates[0].displayName}</b>님인가요?
-                        </>
-                      ) : (
-                        `같은 이름의 팀원이 ${item.candidates.length}명 있어요. 누구인가요?`
-                      )}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {item.candidates.map((c) => (
-                        <ActionButton
-                          key={c.id}
-                          primary
-                          onClick={() => patch(item.key, { choice: { kind: "member", playerId: c.id }, name: c.displayName })}
-                        >
-                          {one ? "맞아요" : c.displayName}
-                        </ActionButton>
-                      ))}
-                      <ActionButton onClick={() => patch(item.key, { choice: { kind: "new" }, name: item.raw })}>다른 사람이에요</ActionButton>
-                    </div>
-                  </li>
-                );
-              }
-
-              // 기존 팀원과 연결됨
-              if (item.choice.kind === "member") {
-                return (
-                  <li key={item.key} className="mt-2 rounded-[14px] border border-line bg-card px-3 py-2.5">
-                    <div className="flex items-center gap-2 text-sm font-bold">
-                      <Avatar size="sm" />
-                      <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                      <span className="inline-flex items-center gap-1 rounded-full border border-lime/30 bg-lime-dim px-2 py-1 text-[11px] font-bold text-lime">
-                        <span aria-hidden="true">✓</span>팀원
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => patch(item.key, { choice: null, name: item.raw })}
-                        className="min-h-11 rounded-full px-2.5 text-[11px] font-bold text-sub"
-                      >
-                        취소
-                      </button>
-                    </div>
-                  </li>
-                );
-              }
-
-              // 새 이름(이름 수정 가능). 겹치면 오류 카드
-              const bad = conflicts.has(item.key);
-              const empty = item.name === "";
-              const long = item.name.length > NAME_MAX;
-              const t = takenFor(item);
-              const first = suggestName(item.name || item.raw, t);
-              return (
-                <li key={item.key} className={`mt-2 rounded-[14px] border bg-card px-3 py-2.5 ${bad || empty || long ? "border-danger/55" : "border-line"}`}>
-                  <div className="flex items-center gap-2 text-sm font-bold">
-                    <Avatar size="sm" />
-                    <input
-                      id={`name-${item.key}`}
-                      aria-label={`${item.raw} 이름`}
-                      maxLength={NAME_MAX}
-                      aria-invalid={bad || empty || long}
-                      value={items?.find((o) => o.key === item.key)?.name ?? item.name}
-                      onChange={(e) => patch(item.key, { name: nfc(e.target.value) })}
-                      className="min-h-11 min-w-0 flex-1 rounded-lg border border-line bg-bg2 px-2 text-base text-text outline-none focus:border-lime/60"
-                    />
-                    <span className="rounded-full border border-line bg-card2 px-2 py-1 text-[11px] font-bold text-sub">
-                      {matchRoster ? "임시 선수" : "새 팀원"}
-                    </span>
-                    <button type="button" onClick={() => remove(item.key)} className="min-h-11 rounded-full px-2.5 text-[11px] font-bold text-sub">
-                      빼기
-                    </button>
-                  </div>
-                  {empty && (
-                    <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
-                      <span aria-hidden="true">⚠ </span>이름을 입력해주세요.
-                    </p>
-                  )}
-                  {long && (
-                    <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
-                      <span aria-hidden="true">⚠ </span>이름은 {NAME_MAX}자 이하로 줄여주세요. (지금 {item.name.length}자)
-                    </p>
-                  )}
-                  {bad && (
-                    <>
-                      <p role="alert" className="mt-1.5 text-xs font-bold text-danger">
-                        <span aria-hidden="true">⚠ </span>이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.
-                      </p>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        <ActionButton primary onClick={() => patch(item.key, { name: first })}>
-                          {first}
-                        </ActionButton>
-                        <ActionButton
-                          onClick={() => {
-                            const el = document.getElementById(`name-${item.key}`) as HTMLInputElement | null;
-                            el?.focus();
-                            el?.select();
-                          }}
-                        >
-                          직접 입력
-                        </ActionButton>
-                      </div>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+          {!attend && <div className="mb-2 mt-[18px] text-xs font-bold text-sub">적용 전에 확인하세요</div>}
+          {attend ? (
+            <>
+              <Group title={`체크될 팀원 ${memberItems.length}명`} items={memberItems} render={card} />
+              <Group title={`팀원에 없는 이름 ${unknownItems.length}명`} items={unknownItems} render={card} />
+            </>
+          ) : (
+            <ul className={submitPlacement === "fixed" ? "pb-28" : ""}>{list.map(card)}</ul>
+          )}
 
           <div
             className={
@@ -268,11 +348,37 @@ export function PasteResolver({
   );
 }
 
+// attend 변형의 묶음: 제목 + 카드 목록. 비어 있으면 그리지 않는다
+function Group({ title, items, render }: { title: string; items: PasteItem[]; render: (item: PasteItem) => React.ReactNode }) {
+  const titleId = useId();
+  if (items.length === 0) return null;
+  return (
+    <div role="group" aria-labelledby={titleId} className="mt-[18px]">
+      <div id={titleId} className="mb-1 text-xs font-bold text-sub">
+        {title}
+      </div>
+      <ul>{items.map(render)}</ul>
+    </div>
+  );
+}
+
 // 카드 안의 선택 버튼. 터치 대상 44px
-function ActionButton({ primary, onClick, children }: { primary?: boolean; onClick: () => void; children: React.ReactNode }) {
+function ActionButton({
+  primary,
+  pressed,
+  onClick,
+  children,
+}: {
+  primary?: boolean;
+  // 둘 중 하나를 고르는 버튼이면 눌림 상태(글자 ✓와 함께 쓴다)
+  pressed?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
   return (
     <button
       type="button"
+      aria-pressed={pressed}
       onClick={onClick}
       className={`min-h-11 rounded-[10px] border px-3 text-xs font-bold ${
         primary ? "border-lime bg-lime text-bg" : "border-line bg-card2 text-text"

@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -136,13 +137,16 @@ describe("AttendancePicker 명단 불러오기", () => {
     expect(screen.getByRole("checkbox", { name: /김민수/ })).toHaveAttribute("aria-checked", "false");
   });
 
-  it("임시 선수에는 '임시' 칩, [이름 수정], [빼기]가 있고 이름이 겹치면 안내한다", async () => {
+  it("게스트에는 '게스트' 칩, [이름 수정], [빼기]가 있고 이름이 겹치면 안내한다", async () => {
     const user = setup({
       players: [player("p1", "김민수")],
       attendees: [{ id: "a1", playerId: null, tempName: "용병1", name: "용병1" }],
     });
-    expect(screen.getByText("임시")).toBeInTheDocument();
+    const guests = screen.getByRole("region", { name: /^게스트/ });
+    expect(within(guests).getByText("게스트", { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByText("임시")).toBeNull();
     await user.click(screen.getByRole("button", { name: "용병1 이름 수정" }));
+    expect(screen.getByText("이번 경기에만 오는 게스트 이름이에요.")).toBeInTheDocument();
     const input = screen.getByLabelText("이름");
     await user.clear(input);
     await user.type(input, "김민수");
@@ -169,6 +173,10 @@ describe("AttendancePicker 명단 불러오기", () => {
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /이름 수정/ })).toBeNull();
     expect(screen.queryByLabelText("붙여넣기")).toBeNull();
+    // 붙여넣기·게스트 추가 버튼도 비활성(다른 참석자 편집과 같은 규칙)
+    expect(screen.getByRole("button", { name: "투표 명단 붙여넣기" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "게스트 추가" })).toBeDisabled();
+    expect(screen.getByText("게스트")).toBeInTheDocument();
   });
 
   it("[추첨 되돌리고 참석자 바꾸기]는 확인 시트를 띄우고, 취소하면 아무것도 하지 않는다", async () => {
@@ -192,55 +200,176 @@ describe("AttendancePicker 명단 불러오기", () => {
   });
 });
 
-describe("AttendancePicker 붙여넣기", () => {
-  it("모두 기존 팀원이면 새 이름이 없어도 [N명 참석자로 추가]가 동작한다", async () => {
+describe("AttendancePicker 투표 명단 붙여넣기 시트", () => {
+  const openPaste = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "투표 명단 붙여넣기" }));
+    return screen.getByRole("dialog", { name: "투표 명단 붙여넣기" });
+  };
+
+  it("처음에는 붙여넣기 칸이 없고, 버튼을 누르면 시트가 열린다", async () => {
+    const user = setup({ players: [player("p1", "김민수")] });
+    expect(screen.queryByLabelText("붙여넣기")).toBeNull();
+    const sheet = await openPaste(user);
+    expect(within(sheet).getByText("카톡·밴드 투표 명단을 그대로 붙여넣으세요")).toBeInTheDocument();
+    const box = within(sheet).getByLabelText("붙여넣기");
+    expect(box).toHaveAttribute("placeholder", "예) 김민수, 이준호");
+    expect(box).toHaveClass("text-base");
+    expect(within(sheet).getByRole("button", { name: "이름 확인" })).toBeDisabled();
+    expect(within(sheet).queryByRole("button", { name: "미리보기" })).toBeNull();
+  });
+
+  it("[이름 확인] 뒤 '체크될 팀원'과 '팀원에 없는 이름'으로 나눠 보여주고, [N명 참석 처리]로 함께 추가한다", async () => {
     addAttendees.mockResolvedValue({
       ok: true,
       data: {
         added: [
           { id: "x1", playerId: "p1", tempName: null, name: "김민수" },
-          { id: "x2", playerId: "p2", tempName: null, name: "이준호" },
+          { id: "x9", playerId: null, tempName: "용병1", name: "용병1" },
         ],
       },
     });
     const user = setup({ players: [player("p1", "김민수"), player("p2", "이준호")] });
-    expect(screen.getByRole("heading", { name: "투표 결과 붙여넣기" })).toBeInTheDocument();
-    expect(screen.getByText("카톡·밴드 투표 명단을 붙여넣으면 자동으로 체크돼요")).toBeInTheDocument();
-    await user.type(screen.getByLabelText("붙여넣기"), "김민수, 이준호");
-    await user.click(screen.getByRole("button", { name: "미리보기" }));
-    for (const b of screen.getAllByRole("button", { name: "맞아요" })) await user.click(b);
-    await user.click(screen.getByRole("button", { name: "2명 참석자로 추가" }));
+    const sheet = await openPaste(user);
+    await user.type(within(sheet).getByLabelText("붙여넣기"), "김민수, 용병1");
+    await user.click(within(sheet).getByRole("button", { name: "이름 확인" }));
 
-    expect(addAttendees).toHaveBeenCalledWith("g1", ["p1", "p2"], []);
-    // 추가 후 아래 명단에서 두 명이 체크되고, 붙여넣기 칸은 비워진다
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: /김민수/ })).toHaveAttribute("aria-checked", "true"));
-    expect(screen.getByRole("checkbox", { name: /이준호/ })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByLabelText("붙여넣기")).toHaveValue("");
+    const members = within(sheet).getByRole("group", { name: "체크될 팀원 1명" });
+    const unknown = within(sheet).getByRole("group", { name: "팀원에 없는 이름 1명" });
+    expect(members).toHaveTextContent("김민수");
+    // 팀원에 없는 이름은 기본이 게스트(글자로 표시)
+    expect(within(unknown).getByRole("button", { name: /게스트로 추가/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(unknown).getByText("게스트")).toBeInTheDocument();
+    expect(within(sheet).queryByText("임시 선수")).toBeNull();
+
+    await user.click(within(members).getByRole("button", { name: "맞아요" }));
+    await user.click(within(sheet).getByRole("button", { name: "2명 참석 처리" }));
+    expect(addAttendees).toHaveBeenCalledWith("g1", ["p1"], ["용병1"]);
+    // 성공하면 시트를 닫고 알린다
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toast).toHaveBeenCalledWith("2명을 참석자로 추가했어요");
+    expect(screen.getByRole("checkbox", { name: /김민수/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(screen.getByRole("region", { name: /^게스트/ })).getByText("용병1")).toBeInTheDocument();
   });
 
-  it("'다른 사람이에요'와 새 이름은 임시 선수로 추가한다", async () => {
-    addAttendees.mockResolvedValue({
-      ok: true,
-      data: { added: [{ id: "x9", playerId: null, tempName: "용병1", name: "용병1" }] },
-    });
+  it("팀원에 없는 이름을 팀원과 연결하면 그 팀원으로 추가한다", async () => {
+    addAttendees.mockResolvedValue({ ok: true, data: { added: [{ id: "x1", playerId: "p1", tempName: null, name: "김민수" }] } });
+    const user = setup({ players: [player("p1", "김민수"), player("p2", "이준호")] });
+    const sheet = await openPaste(user);
+    await user.type(within(sheet).getByLabelText("붙여넣기"), "민수");
+    await user.click(within(sheet).getByRole("button", { name: "이름 확인" }));
+    const unknown = within(sheet).getByRole("group", { name: "팀원에 없는 이름 1명" });
+    await user.click(within(unknown).getByRole("button", { name: "팀원과 연결" }));
+    await user.selectOptions(within(unknown).getByLabelText("민수 → 연결할 팀원"), "p1");
+
+    expect(within(sheet).getByRole("group", { name: "체크될 팀원 1명" })).toHaveTextContent("김민수");
+    expect(within(sheet).queryByRole("group", { name: /팀원에 없는 이름/ })).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: "1명 참석 처리" }));
+    expect(addAttendees).toHaveBeenCalledWith("g1", ["p1"], []);
+  });
+
+  it("서버가 거부하면 시트에 오류를 보여주고 닫지 않는다", async () => {
+    addAttendees.mockResolvedValue({ ok: false, reason: "duplicate_name" });
     const user = setup({ players: [player("p1", "김민수")] });
-    await user.type(screen.getByLabelText("붙여넣기"), "용병1");
-    await user.click(screen.getByRole("button", { name: "미리보기" }));
-    await user.click(screen.getByRole("button", { name: "1명 참석자로 추가" }));
-    expect(addAttendees).toHaveBeenCalledWith("g1", [], ["용병1"]);
-    await waitFor(() => expect(screen.getByText("임시")).toBeInTheDocument());
+    const sheet = await openPaste(user);
+    await user.type(within(sheet).getByLabelText("붙여넣기"), "용병1");
+    await user.click(within(sheet).getByRole("button", { name: "이름 확인" }));
+    await user.click(within(sheet).getByRole("button", { name: "1명 참석 처리" }));
+    await waitFor(() => expect(within(sheet).getByText("이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.")).toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "투표 명단 붙여넣기" })).toBeInTheDocument();
   });
 });
 
-describe("AttendancePicker 배치: 붙여넣기가 명단 위", () => {
-  it("투표 결과 붙여넣기 칸이 팀원 명단보다 먼저 나온다(탭 없음)", () => {
-    setup({ players: [player("p1", "김민수")] });
+describe("AttendancePicker 게스트 추가 시트", () => {
+  const openGuest = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "게스트 추가" }));
+    return screen.getByRole("dialog", { name: "게스트 추가" });
+  };
+
+  it("이름 칸에 포커스가 가고, Enter로 추가하면 시트를 닫고 알린다", async () => {
+    addAttendees.mockResolvedValue({ ok: true, data: { added: [{ id: "x9", playerId: null, tempName: "용병1", name: "용병1" }] } });
+    const user = setup({ players: [player("p1", "김민수")] });
+    const sheet = await openGuest(user);
+    expect(within(sheet).getByText("이번 경기에만 오는 게스트예요")).toBeInTheDocument();
+    const input = within(sheet).getByLabelText("이름");
+    expect(input).toHaveFocus();
+    expect(input).toHaveClass("text-base");
+    await user.type(input, " 용병1 {Enter}");
+    expect(addAttendees).toHaveBeenCalledWith("g1", [], ["용병1"]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toast).toHaveBeenCalledWith("용병1님을 게스트로 추가했어요");
+    expect(within(screen.getByRole("region", { name: /^게스트/ })).getByText("용병1")).toBeInTheDocument();
+    expect(summary()).toMatch(/^1명/);
+  });
+
+  it("팀원·다른 게스트와 이름이 겹치면 안내하고 [추가]를 막는다", async () => {
+    const user = setup({
+      players: [player("p1", "김민수")],
+      attendees: [{ id: "a1", playerId: null, tempName: "용병1", name: "용병1" }],
+    });
+    const sheet = await openGuest(user);
+    const add = within(sheet).getByRole("button", { name: "추가" });
+    expect(add).toBeDisabled();
+    for (const name of ["김민수", "용병1"]) {
+      await user.clear(within(sheet).getByLabelText("이름"));
+      await user.type(within(sheet).getByLabelText("이름"), `${name}{Enter}`);
+      expect(within(sheet).getByText("이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.")).toBeInTheDocument();
+      expect(add).toBeDisabled();
+    }
+    expect(addAttendees).not.toHaveBeenCalled();
+  });
+
+  it("서버가 이름 중복을 돌려주면 시트에 안내한다", async () => {
+    addAttendees.mockResolvedValue({ ok: false, reason: "duplicate_name" });
+    const user = setup();
+    const sheet = await openGuest(user);
+    await user.type(within(sheet).getByLabelText("이름"), "용병1");
+    await user.click(within(sheet).getByRole("button", { name: "추가" }));
+    await waitFor(() => expect(within(sheet).getByText("이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.")).toBeInTheDocument());
+    expect(toast).not.toHaveBeenCalled();
+  });
+});
+
+describe("AttendancePicker 배치", () => {
+  it("요약 줄 → 버튼 두 개 → 팀원 명단 → 게스트 순서(붙여넣기 칸은 펼쳐 두지 않는다)", () => {
+    setup({ players: [player("p1", "김민수")], attendees: [{ id: "a1", playerId: null, tempName: "용병1", name: "용병1" }] });
     expect(screen.queryByRole("tab")).toBeNull();
-    const paste = screen.getByLabelText("붙여넣기");
+    const counts = screen.getByTestId("attend-counts");
+    const paste = screen.getByRole("button", { name: "투표 명단 붙여넣기" });
+    const guest = screen.getByRole("button", { name: "게스트 추가" });
     const first = screen.getByRole("checkbox", { name: /김민수/ });
-    expect(paste.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const guests = screen.getByRole("region", { name: /^게스트/ });
+    const after = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(counts, paste)).toBe(true);
+    expect(after(paste, guest)).toBe(true);
+    expect(after(guest, first)).toBe(true);
+    expect(after(first, guests)).toBe(true);
+    // 버튼은 아이콘 + 글자
+    expect(paste).toHaveTextContent("📋");
+    expect(guest).toHaveTextContent("＋");
     // 처음에는 아무도 고르지 않는다
     expect(first).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("게스트가 없으면 게스트 구역을 그리지 않는다", () => {
+    setup({ players: [player("p1", "김민수")] });
+    expect(screen.queryByRole("region", { name: /^게스트/ })).toBeNull();
+  });
+});
+
+describe("AttendancePicker 시트는 화면이 숨겨지면 닫힌다(Activity)", () => {
+  it("열어 둔 붙여넣기 시트는 다른 화면에 다녀오면 닫혀 있다", async () => {
+    const view = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <AttendancePicker teamId="t1" gameId="g1" format={5} teamCount={2} players={[]} attendees={[]} drawn={false} serverRev={0} />
+      </Activity>
+    );
+    const { rerender } = render(view("visible"));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "투표 명단 붙여넣기" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    rerender(view("hidden"));
+    rerender(view("visible"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -251,9 +380,9 @@ describe("AttendancePicker 전체 선택 · 전체 해제", () => {
   const selectAll = () => screen.getByRole("button", { name: "전체 선택" });
   const clearAll = () => screen.getByRole("button", { name: "전체 해제" });
 
-  it("'참석자 N명 / 팀원 M명'(M은 보관 안 된 팀원)과 글자 버튼 두 개", () => {
+  it("'참석 N명 / 팀원 M명'(M은 보관 안 된 팀원)과 글자 버튼 두 개", () => {
     setup({ players: roster, attendees: [{ id: "a1", playerId: "p1", tempName: null, name: "김민수" }, guest] });
-    expect(counts()).toBe("참석자 2명 / 팀원 3명");
+    expect(counts()).toBe("참석 2명 / 팀원 3명");
     expect(selectAll()).toBeEnabled();
     expect(clearAll()).toBeEnabled();
   });
@@ -273,7 +402,7 @@ describe("AttendancePicker 전체 선택 · 전체 해제", () => {
     expect(addAttendees).toHaveBeenCalledTimes(1);
     expect(addAttendees).toHaveBeenCalledWith("g1", ["p2", "p3"], []);
     for (const n of [/김민수/, /이준호/, /박서진/]) expect(screen.getByRole("checkbox", { name: n })).toHaveAttribute("aria-checked", "true");
-    await waitFor(() => expect(counts()).toBe("참석자 3명 / 팀원 3명"));
+    await waitFor(() => expect(counts()).toBe("참석 3명 / 팀원 3명"));
     // 모두 골랐으면 [전체 선택] 비활성
     expect(selectAll()).toBeDisabled();
   });
@@ -282,11 +411,11 @@ describe("AttendancePicker 전체 선택 · 전체 해제", () => {
     addAttendees.mockResolvedValue({ ok: false, reason: "unknown" });
     const user = setup({ players: roster });
     await user.click(selectAll());
-    await waitFor(() => expect(counts()).toBe("참석자 0명 / 팀원 3명"));
+    await waitFor(() => expect(counts()).toBe("참석 0명 / 팀원 3명"));
     expect(toast).toHaveBeenCalledWith("저장하지 못했어요. 잠시 후 다시 시도해주세요.");
   });
 
-  it("[전체 해제]는 팀원 참석자만 한 번에 빼고 임시 선수는 남긴다", async () => {
+  it("[전체 해제]는 팀원 참석자만 한 번에 빼고 게스트는 남긴다", async () => {
     removeAttendees.mockResolvedValue({ ok: true, data: { removed: 2 } });
     const user = setup({
       players: roster,
@@ -302,8 +431,8 @@ describe("AttendancePicker 전체 선택 · 전체 해제", () => {
     expect(removeAttendee).not.toHaveBeenCalled();
     expect(screen.getByRole("checkbox", { name: /김민수/ })).toHaveAttribute("aria-checked", "false");
     expect(screen.getByText("용병1")).toBeInTheDocument();
-    await waitFor(() => expect(counts()).toBe("참석자 1명 / 팀원 3명"));
-    // 고른 팀원이 없으면 [전체 해제] 비활성(임시 선수만 있어도)
+    await waitFor(() => expect(counts()).toBe("참석 1명 / 팀원 3명"));
+    // 고른 팀원이 없으면 [전체 해제] 비활성(게스트만 있어도)
     expect(clearAll()).toBeDisabled();
   });
 
@@ -331,7 +460,7 @@ describe("AttendancePicker 전체 선택 · 전체 해제", () => {
 
   it("추첨 뒤에는 두 버튼 모두 비활성", () => {
     setup({ drawn: true, players: roster, attendees: [{ id: "a1", playerId: "p1", tempName: null, name: "김민수" }] });
-    expect(counts()).toBe("참석자 1명 / 팀원 3명");
+    expect(counts()).toBe("참석 1명 / 팀원 3명");
     expect(selectAll()).toBeDisabled();
     expect(clearAll()).toBeDisabled();
   });
