@@ -97,3 +97,28 @@ export async function linkPlayer(teamId: string, email: string, playerName: stri
     .eq("user_id", user.id);
   if (ue) throw ue;
 }
+
+// 테스트 전용: 경기와 sides 라벨, 쿼터 대진(order_index 순)을 읽는다
+export async function readGame(gameId: string) {
+  const db = admin();
+  const { data: game, error } = await db
+    .from("games")
+    .select("team_id, sport, period_mode, format, team_count, status, draft_rev")
+    .eq("id", gameId)
+    .single();
+  if (error) throw error;
+  const { data: sides, error: se } = await db.from("sides").select("id, label").eq("game_id", gameId);
+  if (se) throw se;
+  const label = new Map((sides ?? []).map((s) => [s.id, s.label as string]));
+  const { data: matches, error: me } = await db
+    .from("matches")
+    .select("order_index, home_side_id, away_side_id")
+    .eq("game_id", gameId)
+    .order("order_index");
+  if (me) throw me;
+  return {
+    ...game,
+    sides: [...label.values()].sort(),
+    pairs: (matches ?? []).map((m) => [label.get(m.home_side_id), label.get(m.away_side_id)]),
+  };
+}
