@@ -12,7 +12,7 @@ import { PRESETS } from "@/lib/game/formats";
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${i}`);
 const benchIdx = (members: string[], appearance: number, k: number) =>
   defaultSlots(members, PRESETS.futsal[k], appearance)
-    .map((s, i) => (s.role === "bench" ? members.indexOf(s.attendeeId) : -1))
+    .map((s) => (s.role === "bench" ? members.indexOf(s.attendeeId) : -1))
     .filter((i) => i >= 0)
     .sort((a, b) => a - b);
 
