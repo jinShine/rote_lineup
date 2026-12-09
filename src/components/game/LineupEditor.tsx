@@ -398,7 +398,7 @@ export function LineupEditor(props: Props) {
             />
 
             {/* 쿼터 작업: 복사 · 순서 · 삭제. 삭제 경고는 색이 아니라 🗑 아이콘과 글자로 알린다.
-                글자는 줄바꿈 없이 한 줄. 370px 미만이면 "⧉ 복사"·(하프 라벨이 길면) "🗑 삭제"로 줄인다.
+                글자는 줄바꿈 없이 한 줄. 370px 미만이면 "⧉ 복사", 하프 모드는 390px 미만이면 "🗑 삭제"로 줄인다.
                 접근성 이름(aria-label)은 화면 폭과 상관없이 전체 이름 그대로 */}
             <div className="mt-2.5 flex gap-2 [&>button]:gap-1.5 [&>button]:whitespace-nowrap [&>button]:px-2.5">
               <Button
@@ -434,10 +434,10 @@ export function LineupEditor(props: Props) {
                 onClick={() => setDeleteOpen(true)}
               >
                 <span aria-hidden="true">🗑</span>
-                {/* 쿼터 라벨(1Q)은 짧아 그대로 두고, 하프 라벨(1경기 전반)만 좁은 화면에서 숨긴다 */}
+                {/* 쿼터 라벨(1Q)은 짧아 그대로 두고, 하프 라벨(1경기 전반)은 390px 미만에서 숨긴다(375px에서도 여유를 둔다) */}
                 {periodMode === "half" ? (
                   <span>
-                    <span className="max-[369px]:hidden">{period(cur)} </span>삭제
+                    <span className="max-[389px]:hidden">{period(cur)} </span>삭제
                   </span>
                 ) : (
                   `${period(cur)} 삭제`

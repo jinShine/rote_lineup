@@ -82,7 +82,7 @@ describe("LineupEditor 대진 순서 바꾸기", () => {
     for (const b of [copy, order, del]) expect(b.className).toMatch(/h-11/);
   });
 
-  it("좁은 화면(370px 미만)에서는 짧은 글자: '⧉ 복사', 하프면 '🗑 삭제'. 접근성 이름은 그대로", () => {
+  it("좁은 화면에서는 짧은 글자: 370px 미만 '⧉ 복사', 하프면 390px 미만 '🗑 삭제'. 접근성 이름은 그대로", () => {
     setup({
       periodMode: "half",
       matches: [...three, { id: "m3", home: "A" as const, away: "B" as const }],
@@ -94,7 +94,7 @@ describe("LineupEditor 대진 순서 바꾸기", () => {
     expect(copy.textContent?.replace(longCopy.textContent ?? "", "")).toBe("⧉ 복사");
     const del = screen.getByRole("button", { name: "1경기 전반 삭제" });
     const longDel = within(del).getByText(/1경기 전반/);
-    expect(longDel.className).toContain("max-[369px]:hidden");
+    expect(longDel.className).toContain("max-[389px]:hidden");
     expect(del.textContent?.replace(longDel.textContent ?? "", "")).toBe("🗑삭제");
   });
 
