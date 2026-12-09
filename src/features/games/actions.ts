@@ -10,6 +10,7 @@ import { copySlots, reflowSlots, type Slot } from "@/lib/game/placements";
 import type { TeamLabel } from "@/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_RANGE } from "@/lib/game/periods";
 import { checkBundles, previewBundle } from "@/lib/game/bundles";
+import { broadcastPublished } from "@/lib/realtime";
 
 export type GameSetupInput = {
   startsAt: string;
@@ -596,6 +597,14 @@ export async function publishGame(gameId: string): Promise<ActionResult<{ publis
   const { data, error } = await supabase.rpc("publish_game", { p_game: gameId });
   if (error || typeof data !== "string") return { ok: false, reason: error ? rpcReason(error) : "unknown" };
   // 게시는 이미 끝났다. 리비전을 못 읽어도 실패로 돌리지 않고 화면이 서버 값으로 다시 맞추게 둔다
-  const { data: game } = await supabase.from("games").select("published_rev").eq("id", gameId).maybeSingle();
+  const { data: game } = await supabase.from("games").select("published_rev, share_token").eq("id", gameId).maybeSingle();
+  // 열려 있는 보기 링크에 "게시됨" 신호를 보낸다(리비전만). 못 보내도 게시는 성공이다: 보기 화면은 다시 보일 때 따라잡는다
+  if (game?.share_token) {
+    try {
+      await broadcastPublished(supabase, game.share_token, game.published_rev);
+    } catch (e) {
+      console.error("publish broadcast failed", e);
+    }
+  }
   return { ok: true, data: { publishedAt: data, publishedRev: game?.published_rev ?? 0 } };
 }

@@ -1206,8 +1206,9 @@ select results_eq(
 );
 select is(
   (select (published_snapshot -> 'game') - 'starts_at' from public.games where id = current_setting('t.pg')::uuid),
-  '{"venue":"상암 B구장","sport":"futsal","period_mode":"quarter","format":5,"team_count":2,"quarter_minutes":15}'::jsonb,
-  '스냅샷 game: 공개 경기 정보'
+  '{"venue":"상암 B구장","sport":"futsal","period_mode":"quarter","format":5,"team_count":2,"quarter_minutes":15,
+    "published_by_name":null}'::jsonb,
+  '스냅샷 game: 공개 경기 정보 + 게시자 표시 이름(이 사용자는 없음)'
 );
 select is(
   (select (published_snapshot #>> '{game,starts_at}')::timestamptz from public.games where id = current_setting('t.pg')::uuid),
@@ -1263,8 +1264,8 @@ select results_eq(
             r -> 'snapshot' = (select published_snapshot from public.games where id = current_setting('t.pg')::uuid),
             (select array_agg(k order by k) from jsonb_object_keys(r) as k)
        from (select public.get_shared_game(current_setting('t.ptok')) as r) x $$,
-  $$ values ('FC 경기'::text, true, true, array['published_at', 'snapshot', 'team_name']) $$,
-  'get_shared_game: team_name · published_at · snapshot만'
+  $$ values ('FC 경기'::text, true, true, array['published_at', 'rev', 'snapshot', 'team_name']) $$,
+  'get_shared_game: team_name · published_at · rev · snapshot만'
 );
 
 -- 다시 게시: 같은 토큰, 새 배치

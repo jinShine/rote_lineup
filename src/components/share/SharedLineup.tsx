@@ -14,9 +14,26 @@ import { findMe, saveMe, useStoredMe } from "@/lib/game/whoAmI";
 import type { TeamLabel } from "@/lib/teamColors";
 
 const SPORT_LABEL = { futsal: "풋살", soccer: "축구" } as const;
+// 바뀐 쿼터 칩의 "새로" 배지를 보여주는 시간
+const FRESH_MS = 3000;
+
+// 방금 받은 게시(배너·"새로" 배지). id는 게시 리비전
+export type LineupNews = { id: number; text: string; changed: string[]; by: string | null };
 
 // 보기 링크(/s/{token}) 본문. 게시본 스냅샷만 받아 읽기 전용으로 그린다(데이터를 직접 읽지 않는다)
-export function SharedLineup({ token, teamName, snapshot }: { token: string; teamName: string; snapshot: SharedSnapshot }) {
+export function SharedLineup({
+  token,
+  teamName,
+  snapshot,
+  news = null,
+  onDismissNews,
+}: {
+  token: string;
+  teamName: string;
+  snapshot: SharedSnapshot;
+  news?: LineupNews | null;
+  onDismissNews?: () => void;
+}) {
   const { game } = snapshot;
   const matches = [...snapshot.matches].sort((a, b) => a.order - b.order);
   // 저장된 "나"(이름). 새 스냅샷에 그 이름이 없으면 없는 것으로 본다
@@ -33,8 +50,20 @@ export function SharedLineup({ token, teamName, snapshot }: { token: string; tea
     if (stored !== null && me === null) saveMe(token, null);
   }, [stored, me, token]);
 
+  // "새로" 배지는 게시마다 3초. 배너는 [닫기]까지 남는다
+  const [fadedId, setFadedId] = useState<number | null>(null);
+  useEffect(() => {
+    if (!news) return;
+    const t = setTimeout(() => setFadedId(news.id), FRESH_MS);
+    return () => clearTimeout(t);
+  }, [news]);
+
   const cur = Math.min(picked ?? me?.periods[0]?.index ?? 0, Math.max(0, matches.length - 1));
   const quarters: QuarterMatch[] = matches.map((m, i) => ({ id: `q${i}`, home: m.home, away: m.away }));
+  const fresh =
+    news && fadedId !== news.id
+      ? matches.flatMap((_, i) => (news.changed.includes(periodLabel(game.period_mode, i, matches.length)) ? [i] : []))
+      : [];
   const match = matches[cur];
   const big = isBigFormat(game.format);
   const mine = me && match && (me.side === match.home || me.side === match.away) ? me.side : null;
@@ -70,16 +99,35 @@ export function SharedLineup({ token, teamName, snapshot }: { token: string; tea
 
   return (
     <>
-      <header className="sticky top-0 z-[5] flex min-h-[52px] items-center bg-bg px-[18px] pb-2.5 pt-2">
-        <p className="m-0 flex-1 truncate text-[13px] font-bold text-sub">{teamName}</p>
-        {!me && (
-          <button
-            type="button"
-            onClick={() => setPicking(true)}
-            className="-mr-1 flex min-h-11 shrink-0 items-center rounded-full border border-lime/50 bg-lime-dim px-4 text-[13px] font-extrabold text-lime"
-          >
-            나는 누구?
-          </button>
+      <header className="sticky top-0 z-[5] bg-bg px-[18px] pb-2.5 pt-2">
+        <div className="flex min-h-[34px] items-center">
+          <p className="m-0 flex-1 truncate text-[13px] font-bold text-sub">{teamName}</p>
+          {!me && (
+            <button
+              type="button"
+              onClick={() => setPicking(true)}
+              className="-mr-1 flex min-h-11 shrink-0 items-center rounded-full border border-lime/50 bg-lime-dim px-4 text-[13px] font-extrabold text-lime"
+            >
+              나는 누구?
+            </button>
+          )}
+        </div>
+        {/* 게시 즉시 반영 배너: 스크롤해도 보이도록 머리글 안에 둔다 */}
+        {news && (
+          <div role="status" className="mt-2 flex items-start gap-1 rounded-2xl border border-lime/40 bg-lime-dim py-1 pl-3.5 pr-1">
+            <p className="m-0 flex-1 py-2.5 text-[13px] leading-[1.45] text-text">
+              <strong className="font-extrabold text-lime">방금 라인업이 바뀌었어요</strong>
+              {news.text && ` · ${news.text}`}
+              {news.by && ` (${news.by}님)`}
+            </p>
+            <button
+              type="button"
+              onClick={onDismissNews}
+              className="flex min-h-11 shrink-0 items-center rounded-xl px-3 text-[13px] font-bold text-sub underline underline-offset-4"
+            >
+              닫기
+            </button>
+          </div>
         )}
       </header>
       <div className="flex-1 px-[18px] pb-[calc(30px+env(safe-area-inset-bottom))]">
@@ -136,6 +184,7 @@ export function SharedLineup({ token, teamName, snapshot }: { token: string; tea
           current={cur}
           periodMode={game.period_mode}
           onSelect={goTo}
+          fresh={fresh}
         />
 
         {match && (

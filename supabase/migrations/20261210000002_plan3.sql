@@ -483,3 +483,113 @@ begin
   perform public.bump_game(p_game);
 end;
 $$;
+
+
+-- ───────────────────────── 게시 즉시 반영 (§9.7) ─────────────────────────
+-- 보기 링크는 공개 Realtime broadcast(game:{share_token})로 "게시됨" 신호({rev})만 받고, get_shared_game으로 다시 읽는다.
+--   * publish_game(갱신): 스냅샷 game에 published_by_name(게시한 멤버의 team_members.display_name)을 넣는다.
+--     배너 "(박서진님)"용이다. user id·이메일은 담지 않는다.
+--   * get_shared_game(갱신): 게시 리비전 rev(published_rev)를 함께 돌려준다. 보기 화면은 이 값보다 크지 않은 신호를 무시한다.
+create or replace function public.publish_game(p_game uuid)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_at   timestamptz := now();
+  v_snap jsonb;
+begin
+  perform public.lock_game_for_member(p_game);
+
+  if not public.is_game_drawn(p_game) then
+    raise exception 'not_drawn';
+  end if;
+
+  with att as (
+    -- 팀 안 순번으로 key를 만든다(side_order가 겹치거나 비어도 유일하도록 row_number)
+    select a.id, a.name_snapshot as name, s.label as side,
+           row_number() over (partition by s.label order by a.side_order nulls last, a.created_at, a.id) as rn
+      from public.attendees a
+      join public.sides s on s.id = a.side_id
+     where a.game_id = p_game and a.excluded_at is null
+  ), k as (
+    select att.*, att.side || att.rn as key from att
+  )
+  select jsonb_build_object(
+    'game', (
+      select jsonb_build_object(
+        'starts_at', g.starts_at, 'venue', g.venue, 'sport', g.sport, 'period_mode', g.period_mode,
+        'format', g.format, 'team_count', g.team_count, 'quarter_minutes', g.quarter_minutes,
+        -- 게시한 멤버의 표시 이름(없으면 null). 이름 외 식별자는 담지 않는다
+        'published_by_name', (
+          select tm.display_name from public.team_members tm
+           where tm.team_id = g.team_id and tm.user_id = auth.uid()
+        )
+      ) from public.games g where g.id = p_game
+    ),
+    'attendees', coalesce((
+      select jsonb_agg(jsonb_build_object('key', k.key, 'name', k.name, 'side', k.side) order by k.side, k.rn)
+        from k
+    ), '[]'::jsonb),
+    'matches', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'order', m.order_index, 'home', h.label, 'away', w.label,
+               'slots', coalesce((
+                 select jsonb_agg(jsonb_build_object(
+                          'key', k.key, 'role', p.role, 'pos', p.position_label, 'x', p.x, 'd', p.d
+                        ) order by k.side, k.rn)
+                   from public.placements p
+                   join k on k.id = p.attendee_id
+                  where p.match_id = m.id
+               ), '[]'::jsonb)
+             ) order by m.order_index)
+        from public.matches m
+        join public.sides h on h.id = m.home_side_id
+        join public.sides w on w.id = m.away_side_id
+       where m.game_id = p_game
+    ), '[]'::jsonb)
+  ) into v_snap;
+
+  update public.games
+     set published_snapshot = v_snap,
+         published_rev = draft_rev,
+         status = 'published',
+         published_at = v_at
+   where id = p_game;
+
+  return v_at;
+end;
+$$;
+
+create or replace function public.get_shared_game(p_token text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_closed boolean;
+  v_snap   jsonb;
+  v_at     timestamptz;
+  v_rev    int;
+  v_team   text;
+begin
+  select g.share_closed, g.published_snapshot, g.published_at, g.published_rev, t.name
+    into v_closed, v_snap, v_at, v_rev, v_team
+    from public.games g
+    join public.teams t on t.id = g.team_id
+   where g.share_token = p_token;
+  if not found then
+    return null;
+  end if;
+  if v_closed then
+    return jsonb_build_object('closed', true);
+  end if;
+  if v_snap is null then
+    return jsonb_build_object('unpublished', true);
+  end if;
+  return jsonb_build_object('team_name', v_team, 'published_at', v_at, 'rev', v_rev, 'snapshot', v_snap);
+end;
+$$;

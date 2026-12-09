@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createGameAs, createTeamAs, drawGameAs, publishAs } from "./helpers/game";
+import { loginAs } from "./helpers/login";
 import { readInviteToken, readPlacements, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
 
 // 12명 → 5대5 두 팀, 팀마다 6명(쿼터마다 1명 벤치)
@@ -99,4 +100,56 @@ test("링크 미리보기: 보기·초대 링크 제목과 설명이 <head>에 �
   const invite = await readInviteToken(teamId);
   expect(await headOf(page, `/join/${invite}`)).toContain("<title>미리보기 FC에 초대받았어요</title>");
   expect(await headOf(page, `/join/${"0".repeat(32)}`)).toContain("<title>로테</title>");
+});
+
+// 게시 즉시 반영(§9.7): 열어 둔 보기 링크가 새로고침 없이 바뀐다
+test("게시 즉시 반영: 게시하면 열린 보기 링크가 배너와 새 배치로 바뀌고, 게시 안 한 편집은 보이지 않는다", async ({ page, browser }) => {
+  const { teamId, gameId } = await setupPublished("실시간 FC");
+  const token = await readShareToken(gameId);
+  const q0 = (await readPlacements(gameId)).filter((p) => p.order === 0);
+  const fieldA = q0.find((p) => p.label === "A" && p.role === "field")!;
+  const benchA = q0.find((p) => p.label === "A" && p.role === "bench")!;
+
+  // 로그인하지 않은 보기 화면을 열어 둔다
+  const anon = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const view = await anon.newPage();
+  await view.goto(`${baseUrl()}/s/${token}`);
+  const viewToken = (name: string) => view.getByTestId("pitch").getByText(new RegExp(`^${name},`));
+  const viewBench = (name: string) => view.getByRole("group", { name: "벤치" }).getByText(new RegExp(`^${name},`));
+  // 개발 서버 표시 등 다른 status가 있을 수 있어 문구로 찾는다
+  const banner = view.getByRole("status").filter({ hasText: "방금 라인업이 바뀌었어요" });
+  await expect(viewToken(fieldA.name)).toBeVisible();
+  await expect(viewBench(benchA.name)).toBeVisible();
+
+  // 멤버가 1Q 벤치 선수와 경기장 선수를 바꾼다(아직 게시 안 함)
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  await page.getByRole("group", { name: "벤치" }).getByRole("button", { name: new RegExp(`^${benchA.name},`) }).click();
+  await page.getByRole("dialog", { name: benchA.name }).getByRole("button", { name: /선수 교체/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: new RegExp(`^${fieldA.name}`) }).click();
+  await expect(page.getByText(/게시 안 된 변경/)).toHaveText(/게시 안 된 변경 1개/);
+  await expect.poll(async () => (await readPlacements(gameId)).find((p) => p.order === 0 && p.name === benchA.name)!.role).toBe("field");
+
+  // 게시 안 한 편집은 보기 화면에 오지 않는다
+  await view.waitForTimeout(1500);
+  await expect(banner).toHaveCount(0);
+  await expect(viewToken(fieldA.name)).toBeVisible();
+  await expect(viewBench(benchA.name)).toBeVisible();
+
+  // 게시 → 새로고침 없이 배너와 새 배치, 바뀐 쿼터 칩에 "새로"
+  await page.getByRole("button", { name: "게시하기" }).click();
+  await expect(banner).toContainText("방금 라인업이 바뀌었어요 · 1Q 배치 변경 (운영킴님)");
+  await expect(viewToken(benchA.name)).toBeVisible();
+  await expect(viewBench(fieldA.name)).toBeVisible();
+  const nav = view.getByRole("navigation", { name: "쿼터 목록" });
+  await expect(nav.getByRole("button", { name: /1Q/ })).toContainText("새로");
+  await expect(nav.getByRole("button", { name: /2Q/ })).not.toContainText("새로");
+  if (SHOT_DIR) await view.screenshot({ path: `${SHOT_DIR}/plan3-viewer-banner.png` });
+
+  // "새로"는 잠깐(3초), 배너는 [닫기]까지
+  await expect(nav.getByRole("button", { name: /1Q/ })).not.toContainText("새로", { timeout: 6000 });
+  await expect(banner).toBeVisible();
+  await banner.getByRole("button", { name: "닫기" }).click();
+  await expect(banner).toHaveCount(0);
+  await anon.close();
 });

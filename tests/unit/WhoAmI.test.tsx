@@ -171,7 +171,7 @@ describe("나는 누구?", () => {
 
 describe("링크 미리보기 메타", () => {
   it("게시본: 모임 이름 · 짧은 날짜, 구장 · 형식 라인업, 검색 제외", () => {
-    const m = sharedMetadata({ kind: "ok", teamName: "FC 수요일", publishedAt: "x", snapshot });
+    const m = sharedMetadata({ kind: "ok", teamName: "FC 수요일", publishedAt: "x", rev: 1, snapshot });
     expect(m.title).toBe("FC 수요일 · 12/11 (금)");
     expect(m.description).toBe("상암 B구장 · 풋살 5대5 라인업");
     expect(m.openGraph).toMatchObject({ title: "FC 수요일 · 12/11 (금)", description: "상암 B구장 · 풋살 5대5 라인업" });
@@ -179,7 +179,7 @@ describe("링크 미리보기 메타", () => {
   });
 
   it("구장이 없으면 형식만", () => {
-    const m = sharedMetadata({ kind: "ok", teamName: "FC", publishedAt: "x", snapshot: { ...snapshot, game: { ...snapshot.game, venue: null } } });
+    const m = sharedMetadata({ kind: "ok", teamName: "FC", publishedAt: "x", rev: 1, snapshot: { ...snapshot, game: { ...snapshot.game, venue: null } } });
     expect(m.description).toBe("풋살 5대5 라인업");
   });
 

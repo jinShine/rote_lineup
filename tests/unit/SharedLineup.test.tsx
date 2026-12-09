@@ -83,9 +83,14 @@ describe("parseShared", () => {
     expect(parseShared({ unpublished: true })).toEqual({ kind: "unpublished" });
   });
 
-  it("게시본은 ok와 모임 이름·스냅샷", () => {
+  it("게시본은 ok와 모임 이름·게시 리비전·스냅샷", () => {
+    const r = parseShared({ team_name: "FC", published_at: "2026-12-09T10:00:00Z", rev: 7, snapshot });
+    expect(r).toEqual({ kind: "ok", teamName: "FC", publishedAt: "2026-12-09T10:00:00Z", rev: 7, snapshot });
+  });
+
+  it("rev가 없으면(이전 형식) 0", () => {
     const r = parseShared({ team_name: "FC", published_at: "2026-12-09T10:00:00Z", snapshot });
-    expect(r).toEqual({ kind: "ok", teamName: "FC", publishedAt: "2026-12-09T10:00:00Z", snapshot });
+    expect(r).toMatchObject({ kind: "ok", rev: 0 });
   });
 
   it("모양이 틀린 값은 not_found", () => {
