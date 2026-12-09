@@ -108,7 +108,7 @@ describe("LineupEditor 게시: 저장되지 않은 편집", () => {
     await user.click(screen.getByRole("button", { name: "김민수, A팀, GK" }));
     await user.click(screen.getByRole("button", { name: /이 쿼터 포지션 변경/ }));
     await user.click(screen.getByRole("button", { name: "DF" }));
-    expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
+    expect(await screen.findByText("재시도 · 실패 1건")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "게시하기" })).toBeDisabled();
   });
 });

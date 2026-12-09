@@ -381,18 +381,33 @@ async function readDraftRev(supabase: Supa, gameId: string | null | undefined): 
 }
 
 // 드래그·교체·포지션 변경으로 바뀐 행만 저장한다. RPC가 선수·팀·값 범위를 다시 검사한다.
-// version: 화면이 알고 있는 그 쿼터 version. 다르면 stale. 성공하면 새 쿼터 version을 돌려준다
+// version: 화면이 알고 있는 그 쿼터 version. 다르면 stale. 성공하면 새 쿼터 version을 돌려준다.
+// clientOpId: 저장 큐의 작업 id(§9.10). 이미 반영된 작업을 다시 보내면 서버가 그 작업의 version으로 성공을 돌려준다
 export async function saveSlots(
   matchId: string,
   slots: Slot[],
   version: number,
+  clientOpId: string,
 ): Promise<Versioned<{ draftRev: number; version: number }>> {
-  if (!UUID_RE.test(matchId) || !Array.isArray(slots) || slots.length === 0 || slots.length > SLOTS_MAX || !isVersion(version)) {
+  if (
+    !UUID_RE.test(matchId) ||
+    !Array.isArray(slots) ||
+    slots.length === 0 ||
+    slots.length > SLOTS_MAX ||
+    !isVersion(version) ||
+    typeof clientOpId !== "string" ||
+    !UUID_RE.test(clientOpId)
+  ) {
     return { ok: false, reason: "invalid_input" };
   }
   if (!slots.every(isSlot)) return { ok: false, reason: "invalid_slot" };
   const supabase = await createServerSupabase();
-  const { data, error } = await supabase.rpc("save_slots", { p_match: matchId, p_slots: slots.map(toRpcSlot), p_version: version });
+  const { data, error } = await supabase.rpc("save_slots", {
+    p_match: matchId,
+    p_slots: slots.map(toRpcSlot),
+    p_version: version,
+    p_client_op_id: clientOpId,
+  });
   if (error) {
     const reason = rpcReason(error);
     return reason === "stale" ? staleOf(supabase, { match: matchId }) : { ok: false, reason };
@@ -585,10 +600,12 @@ export async function copyPrevious(matchId: string, version: number): Promise<Ve
   }
   if (changed.length === 0) return fail("nothing_to_copy");
 
+  // 복사는 큐를 거치지 않으므로(연결돼 있을 때만 한다) client_op_id 없이 보낸다
   const { data: next, error } = await supabase.rpc("save_slots", {
     p_match: matchId,
     p_slots: changed.map(toRpcSlot),
     p_version: version,
+    p_client_op_id: null,
   });
   if (error) {
     const reason = rpcReason(error);

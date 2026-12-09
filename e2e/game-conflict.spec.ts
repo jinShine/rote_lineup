@@ -76,7 +76,7 @@ test("같은 쿼터를 두 멤버가 옮기면 늦은 쪽은 토스트와 최신
   // DB는 운영킴의 값 그대로다
   const kept = (await readPlacements(gameId)).find((p) => p.order === 0 && p.name === target.name)!;
   expect([kept.x, kept.d]).toEqual([first.x, first.d]);
-  await expect(late.getByText("저장 실패 · 다시 시도")).toHaveCount(0);
+  await expect(late.getByText(/재시도 · 실패/)).toHaveCount(0);
   if (SHOT_DIR) await late.screenshot({ path: `${SHOT_DIR}/plan3-conflict-toast.png` });
 
   // [다시 적용]: 멤버박의 변경을 새 version으로 한 번 다시 보낸다

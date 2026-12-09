@@ -86,19 +86,21 @@ describe("LineupEditor 저장 실패와 서버 값 다시 맞추기", () => {
     await user.click(screen.getByRole("button", { name: "GK" }));
   }
 
-  it("일시적 실패 뒤 다른 사람의 변경으로 서버 값이 오면 '저장 실패'를 지우고 게시할 수 있다", async () => {
+  it("일시적 실패 뒤 다른 사람의 변경으로 서버 값이 와도 큐에 남은 내 변경은 서버 값 위에 남고 [재시도]도 남는다", async () => {
     saveSlots.mockResolvedValue({ ok: false, reason: "unknown" });
     const draft = { ...base, publishedRev: 0, everPublished: false };
     const { rerender } = render(<LineupEditor {...draft} />);
     const user = userEvent.setup();
     await changePos(user);
-    expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
+    expect(await screen.findByText("재시도 · 실패 1건")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "게시하기" })).toBeDisabled();
 
     rerender(<LineupEditor {...draft} slots={oneBench} draftRev={4} />);
-    expect(screen.queryByText("저장 실패 · 다시 시도")).toBeNull();
-    expect(screen.getByText("저장됨")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "게시하기" })).toBeEnabled();
+    // 서버 값(이준호 벤치)은 받고, 보내지 못한 내 변경(김민수 GK)은 그 위에 보인다
+    expect(benchCount()).toBe(1);
+    expect(screen.getByRole("button", { name: "김민수, A팀, GK" })).toBeInTheDocument();
+    expect(screen.getByText("재시도 · 실패 1건")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "게시하기" })).toBeDisabled();
   });
 
   it("서버 값으로 다시 맞추면 열려 있던 선수 시트를 닫는다", async () => {
@@ -115,17 +117,17 @@ describe("LineupEditor 저장 실패와 서버 값 다시 맞추기", () => {
     const user = userEvent.setup();
     await changePos(user);
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText("저장 실패 · 다시 시도")).toBeNull();
+    expect(screen.queryByText(/재시도/)).toBeNull();
     expect(screen.getByText("저장됨")).toBeInTheDocument();
     // 낙관적 변경은 되돌린다
     expect(screen.getByRole("button", { name: "김민수, A팀, DF" })).toBeInTheDocument();
   });
 
-  it("일시적 실패(unknown)는 [다시 시도]를 남기고 새로고침하지 않는다", async () => {
+  it("일시적 실패(unknown)는 [재시도]를 남기고 새로고침하지 않는다", async () => {
     saveSlots.mockResolvedValue({ ok: false, reason: "unknown" });
     render(<LineupEditor {...base} />);
     await changePos(userEvent.setup());
-    expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
+    expect(await screen.findByText("재시도 · 실패 1건")).toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });
 });
@@ -268,7 +270,7 @@ describe("LineupEditor 동시 수정 충돌(낙관적 잠금 §9.10)", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     // 낙관적 변경은 되돌린다
     expect(screen.getByRole("button", { name: "김민수, A팀, DF" })).toBeInTheDocument();
-    expect(screen.queryByText("저장 실패 · 다시 시도")).toBeNull();
+    expect(screen.queryByText(/재시도/)).toBeNull();
 
     // [다시 적용]: 같은 변경을 새 version(서버가 알려준 1)으로 한 번 다시 보낸다
     await user.click(screen.getByRole("button", { name: "다시 적용" }));
@@ -289,12 +291,12 @@ describe("LineupEditor 동시 수정 충돌(낙관적 잠금 §9.10)", () => {
     expect(screen.getByRole("button", { name: "다시 적용" })).toBeInTheDocument();
   });
 
-  it("[다시 적용]도 stale이면 보통 실패 문구를 보이고 [다시 적용]을 다시 띄우지 않는다", async () => {
+  it("[다시 적용]도 stale이면 최신 배치를 불러왔다고 알리고 [다시 적용]을 다시 띄우지 않는다", async () => {
     saveSlots.mockResolvedValue({ ok: false, reason: "stale", editor: "박서진", version: 2 });
     const { user } = setup();
     await setPos(user, "김민수", "GK");
     await user.click(await screen.findByRole("button", { name: "다시 적용" }));
-    expect(await screen.findByText("저장하지 못했어요. 잠시 후 다시 시도해주세요.")).toBeInTheDocument();
+    expect(await screen.findByText("저장하지 못했어요. 최신 배치를 불러왔어요")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "다시 적용" })).toBeNull();
     expect(saveSlots).toHaveBeenCalledTimes(2);
     expect(saveSlots.mock.calls[1][2]).toBe(2);

@@ -265,3 +265,14 @@ export async function excludeAttendees(gameId: string, names: string[]) {
     .in("name_snapshot", names);
   if (error) throw error;
 }
+
+// 테스트 전용: 경기의 쿼터 version(순서대로)과 저장 큐가 남긴 client_ops 수
+export async function readSaveLog(gameId: string): Promise<{ versions: number[]; clientOps: number }> {
+  const db = admin();
+  const [{ data: matches, error: me }, { count, error: ce }] = await Promise.all([
+    db.from("matches").select("version, order_index").eq("game_id", gameId).order("order_index"),
+    db.from("client_ops").select("client_op_id", { count: "exact", head: true }).eq("game_id", gameId),
+  ]);
+  if (me || ce) throw me ?? ce;
+  return { versions: (matches ?? []).map((m) => m.version as number), clientOps: count ?? 0 };
+}

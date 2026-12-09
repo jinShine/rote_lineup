@@ -56,7 +56,7 @@ select hasnt_function('public', 'delete_match', array['uuid'], '예전 delete_ma
 select hasnt_function('public', 'reorder_matches', array['uuid', 'uuid[]'], '예전 reorder_matches는 없다');
 select hasnt_function('public', 'exclude_attendee', array['uuid', 'jsonb'], '예전 exclude_attendee는 없다');
 select ok(
-  not has_function_privilege('anon', 'public.save_slots(uuid, jsonb, int)', 'execute')
+  not has_function_privilege('anon', 'public.save_slots(uuid, jsonb, int, uuid)', 'execute')
   and not has_function_privilege('anon', 'public.add_match(uuid, text, text, jsonb, int)', 'execute')
   and not has_function_privilege('anon', 'public.delete_match(uuid, int)', 'execute')
   and not has_function_privilege('anon', 'public.reorder_matches(uuid, uuid[], int)', 'execute')
@@ -64,7 +64,7 @@ select ok(
   'anon은 새 라인업 RPC를 실행하지 못한다'
 );
 select ok(
-  has_function_privilege('authenticated', 'public.save_slots(uuid, jsonb, int)', 'execute')
+  has_function_privilege('authenticated', 'public.save_slots(uuid, jsonb, int, uuid)', 'execute')
   and has_function_privilege('authenticated', 'public.add_match(uuid, text, text, jsonb, int)', 'execute')
   and has_function_privilege('authenticated', 'public.delete_match(uuid, int)', 'execute')
   and has_function_privilege('authenticated', 'public.reorder_matches(uuid, uuid[], int)', 'execute')

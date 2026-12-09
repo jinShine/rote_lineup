@@ -982,3 +982,110 @@ $$;
 
 revoke execute on function public.exclude_attendee(uuid, jsonb, int) from public, anon;
 grant execute on function public.exclude_attendee(uuid, jsonb, int) to authenticated;
+
+
+-- ═════════════════════════ 저장 큐: 같은 저장은 한 번만 (§9.10) ═════════════════════════
+-- 현장에서 연결이 끊겨도 라인업 저장을 잃지 않도록 클라이언트가 저장(save_slots)을 큐(IndexedDB)에 두고 다시 보낸다.
+-- 첫 시도가 서버에 반영됐는데 응답만 잃었을 수 있으므로 작업마다 client_op_id를 붙여 두 번 반영하지 않는다.
+--   * save_slots(p_match, p_slots, p_version, p_client_op_id): 이 경기에서 이미 반영된 client_op_id면
+--     아무것도 하지 않고 그 작업이 만든 쿼터 version을 돌려준다(성공). 지금 version이 아니라 그 작업의 version이라,
+--     그사이 다른 사람이 고쳤으면 내 다음 저장이 stale로 제대로 알린다.
+--   * 검사 순서: 경기 잠금(멤버 확인) → client_op_id → version(stale) → 쓰기. 재전송이 stale이 되지 않는다.
+--   * 처음 보는 client_op_id는 쓰기와 같은 트랜잭션에서 기록한다(stale 등으로 실패하면 기록도 없다).
+--     null이면 기록하지 않는다(이전 배치 복사는 큐를 거치지 않는다).
+--   * 다른 경기에서 쓴 client_op_id면 invalid_input.
+-- 보관: 경기를 지우면 함께 지워진다. 따로 정리하지 않는다(저장 한 번에 한 행. 필요해지면 오래된 행을 지우는 작업을 둔다).
+-- 오류(추가): invalid_input
+
+create table public.client_ops (
+  client_op_id uuid primary key,
+  game_id      uuid not null references public.games on delete cascade,
+  -- 그 작업이 만든 쿼터 version(재전송에 돌려준다)
+  version      int not null,
+  created_at   timestamptz not null default now()
+);
+
+create index client_ops_game_idx on public.client_ops (game_id);
+
+-- 정책·권한 없음: save_slots(security definer)로만 쓴다
+revoke all on public.client_ops from public, anon, authenticated;
+alter table public.client_ops enable row level security;
+
+drop function public.save_slots(uuid, jsonb, int);
+
+create function public.save_slots(p_match uuid, p_slots jsonb, p_version int, p_client_op_id uuid default null)
+returns int
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game    uuid;
+  v_home    uuid;
+  v_away    uuid;
+  v_version int;
+  v_op_game uuid;
+  v_op_ver  int;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select m.game_id into v_game from public.matches m where m.id = p_match;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+
+  -- 이미 반영된 작업(응답을 잃은 재전송)은 version 검사 전에 성공으로 돌려준다
+  if p_client_op_id is not null then
+    select o.game_id, o.version into v_op_game, v_op_ver
+      from public.client_ops o where o.client_op_id = p_client_op_id;
+    if v_op_game is not null then
+      if v_op_game <> v_game then
+        raise exception 'invalid_input';
+      end if;
+      return v_op_ver;
+    end if;
+  end if;
+
+  -- 잠근 뒤 다시 읽는다(기다리는 동안 다른 사람이 지웠거나 바꿨을 수 있다)
+  select m.home_side_id, m.away_side_id, m.version into v_home, v_away, v_version
+    from public.matches m where m.id = p_match;
+  if v_home is null then
+    raise exception 'not_found';
+  end if;
+  if p_version is null or v_version <> p_version then
+    raise exception 'stale';
+  end if;
+
+  if jsonb_typeof(p_slots) is distinct from 'array' then
+    raise exception 'invalid_slot';
+  end if;
+  if jsonb_array_length(p_slots) = 0 then
+    raise exception 'invalid_slot';
+  end if;
+
+  insert into public.placements as p (match_id, side_id, attendee_id, role, position_label, x, d)
+  select p_match, s.o_side, s.o_aid, s.o_role, s.o_pos, s.o_x, s.o_d
+    from public.parse_slots(v_game, v_home, v_away, p_slots) as s
+  on conflict (match_id, attendee_id) do update
+     set side_id = excluded.side_id,
+         role = excluded.role,
+         position_label = excluded.position_label,
+         x = excluded.x,
+         d = excluded.d;
+
+  update public.matches m set version = m.version + 1 where m.id = p_match
+  returning m.version into v_version;
+
+  if p_client_op_id is not null then
+    insert into public.client_ops (client_op_id, game_id, version) values (p_client_op_id, v_game, v_version);
+  end if;
+
+  perform public.bump_game(v_game);
+  return v_version;
+end;
+$$;
+
+revoke execute on function public.save_slots(uuid, jsonb, int, uuid) from public, anon;
+grant execute on function public.save_slots(uuid, jsonb, int, uuid) to authenticated;

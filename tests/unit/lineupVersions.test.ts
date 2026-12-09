@@ -96,4 +96,19 @@ describe("useLineupVersions", () => {
     await expect(failed).rejects.toThrow("network");
     await expect(v.enqueue(async () => "ok", () => {})).resolves.toBe("ok");
   });
+  it("내 쓰기가 쿼터 version을 올리면 listen에 (쿼터, 보낸 version, 새 version)을 알린다(저장 큐가 따라 올린다)", async () => {
+    const v = setup(0, { m0: 2, m1: 5 });
+    const seen: [string, number, number][] = [];
+    v.listen((id, from, to) => seen.push([id, from, to]));
+    // 복사 성공(쿼터 version 2 → 3)
+    await v.enqueue(async () => ({ ok: true as const, data: { version: 3 } }), v.forMatch("m0"));
+    // stale은 내 쓰기가 아니므로 알리지 않는다
+    await v.enqueue(async () => ({ ok: false as const, reason: "stale" as const, editor: null, version: 9 }), v.forMatch("m0"));
+    // 순서 바꾸기·제외가 올린 쿼터
+    await v.enqueue(async () => ["m1"], (ids, sent) => v.bumpMatches(ids, sent));
+    expect(seen).toEqual([
+      ["m0", 2, 3],
+      ["m1", 5, 6],
+    ]);
+  });
 });

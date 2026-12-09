@@ -1,7 +1,7 @@
 "use client";
 
 import { reasonCopy } from "@/lib/reason-copy";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Header } from "@/components/ui/Header";
@@ -25,6 +25,7 @@ import { periodLabel, withObject } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
 import { useServerRev } from "@/lib/game/useServerRev";
 import { isStale, REAPPLY, staleCopy, useLineupVersions, type Stale } from "@/lib/game/lineupVersions";
+import { mergeRows, openQueueStore, SaveQueue, type QueuedSave, type Settled } from "@/lib/offline/queue";
 import type { TeamLabel } from "@/lib/teamColors";
 
 type Props = {
@@ -54,6 +55,11 @@ type Props = {
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
 type Op = { matchId: string; rows: Slot[] };
 
+// 큐 작업마다 화면에만 두는 정보(저장소에는 남기지 않는다):
+// before: 그 작업이 처음 바꾸기 전의 행(실패하면 되돌린다), waiters: 저장됐는지 기다리는 쪽, replay: [다시 적용]으로 보냈는지
+type OpMeta = { before: Map<string, Slot>; waiters: ((ok: boolean) => void)[]; replay: boolean };
+type QueueView = { size: number; flushing: boolean; failed: boolean };
+
 // [다시 적용]으로 다시 부르는 작업들(replay = true)
 type Handlers = {
   run: (op: Op, replay?: boolean) => Promise<boolean>;
@@ -71,18 +77,40 @@ const STALE_REASONS = new Set(["invalid_slot", "not_found"]);
 const EXCLUDE_STALE = new Set(["invalid_fill", "already_excluded", "not_drawn", "not_found"]);
 
 const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
+// 화면이 서버와 어긋나 저장하지 못했고, 서버 값을 다시 불러온다(다시 시도할 일이 아니다)
+const SAVE_RELOADED = "저장하지 못했어요. 최신 배치를 불러왔어요";
+// 연결이 끊겨 큐에 넣지 않는 작업(쿼터 추가·삭제·순서·제외·복사·게시)
+const OFFLINE = "연결이 끊겼어요. 다시 연결되면 해주세요";
 const PUBLISH_FAILED = "게시하지 못했어요. 잠시 후 다시 시도해주세요.";
 const DELETE_FAILED = "삭제하지 못했어요. 잠시 후 다시 시도해주세요.";
 // 게시 토스트를 잠깐 보여준 뒤 공유 화면으로 간다(프로토타입 v3)
 const SHARE_DELAY_MS = 700;
 
 // 기존 행을 같은 선수의 새 행으로 바꾼다
-function merge(list: Slot[], rows: Slot[]): Slot[] {
-  const byId = new Map(rows.map((r) => [r.attendeeId, r]));
-  const next = list.map((s) => byId.get(s.attendeeId) ?? s);
-  for (const r of rows) if (!list.some((s) => s.attendeeId === r.attendeeId)) next.push(r);
+const merge = mergeRows;
+
+// 서버 배치 위에 아직 보내지 못한 큐 작업을 덧입힌다(다시 맞춰도 내 변경이 사라져 보이지 않게)
+function withQueued(slots: Record<string, Slot[]>, ops: readonly QueuedSave[]): Record<string, Slot[]> {
+  const next = { ...slots };
+  for (const op of ops) if (next[op.matchId]) next[op.matchId] = merge(next[op.matchId], op.slots);
   return next;
 }
+
+// 브라우저 연결 상태(navigator.onLine). 서버 렌더는 연결된 것으로 본다
+const subscribeOnline = (cb: () => void) => {
+  window.addEventListener("online", cb);
+  window.addEventListener("offline", cb);
+  return () => {
+    window.removeEventListener("online", cb);
+    window.removeEventListener("offline", cb);
+  };
+};
+const useOnline = () =>
+  useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  );
 
 export function LineupEditor(props: Props) {
   const { gameId, sport, periodMode, format, minutes, backHref, settingsHref, shareHref } = props;
@@ -97,7 +125,6 @@ export function LineupEditor(props: Props) {
   // 9인 이상 보기 선택. null이면 홈 팀(쿼터를 바꾸면 다시 홈 팀)
   const [viewPref, setViewPref] = useState<"all" | TeamLabel | null>(null);
   const [draftRev, setDraftRev] = useState(props.draftRev);
-  const [save, setSave] = useState<SaveState>("saved");
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   // 경기장 아래 [🗑 {라벨} 삭제] → 삭제 확인 시트
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -117,27 +144,59 @@ export function LineupEditor(props: Props) {
     setPublishedRev((r) => Math.max(r, props.publishedRev));
     if (props.everPublished) setEverPublished(true);
   });
-  const inflight = useRef(0);
   const shareTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 화면을 떠나면 공유 화면 이동 예약을 취소한다
   useEffect(() => () => {
     if (shareTimer.current) clearTimeout(shareTimer.current);
   }, []);
-  const failedOp = useRef<Op | null>(null);
   const hintDismissed = useLineupHintDismissed();
   const versions = useLineupVersions(props.gameVersion, props.matchVersions);
+
+  // ───── 저장 큐(§9.10) ─────
+  // 라인업 저장(save_slots)은 모두 큐를 거친다. 큐는 versions의 줄(enqueue)로 보내므로 다른 쓰기와도 한 줄이다
+  const online = useOnline();
+  const queueRef = useRef<SaveQueue | null>(null);
+  const meta = useRef(new Map<string, OpMeta>());
+  const [queue, setQueue] = useState<QueueView>({ size: 0, flushing: false, failed: false });
+  // 다시 연결됐거나 남은 작업을 불러왔다: 큐를 다 비운 뒤 서버 값으로 맞춘다
+  const needsResync = useRef(false);
+  const settled = useRef<(s: Settled) => void>(() => {});
+  const getQueue = () => {
+    if (queueRef.current) return queueRef.current;
+    const q = new SaveQueue({
+      gameId,
+      store: openQueueStore(),
+      isOnline: () => navigator.onLine,
+      // 보낼 차례에 op.version을 읽는다(앞 작업의 응답으로 따라 올라갔을 수 있다)
+      send: (op) =>
+        versions.enqueue(
+          () => saveSlots(op.matchId, op.slots, op.version, op.clientOpId),
+          (res) => versions.forMatch(op.matchId)(res),
+        ),
+      onSettled: (s) => settled.current(s),
+      onChange: () => {
+        setQueue({ size: q.size, flushing: q.flushing, failed: q.failed });
+        if (!q.flushing && q.size === 0 && needsResync.current) {
+          needsResync.current = false;
+          router.refresh();
+        }
+      },
+    });
+    // 복사·순서 바꾸기·제외가 쿼터 version을 올리면 같은 쿼터에 줄 선 작업도 따라 올린다
+    versions.listen((id, from, to) => q.advance(id, from, to));
+    queueRef.current = q;
+    return q;
+  };
+
   useServerRev(props.draftRev, () => {
     versions.resync(props.gameVersion, props.matchVersions);
     setAttendees(props.attendees);
     setMatches(props.matches);
-    setSlots(props.slots);
+    // 아직 보내지 못한 내 변경은 서버 값 위에 그대로 보인다(보내면 서버가 판단한다)
+    setSlots(withQueued(props.slots, queueRef.current?.list() ?? []));
     setCur((c) => Math.min(c, Math.max(0, props.matches.length - 1)));
     // 카운터는 큰 값을 쓴다(늦게 온 서버 값이 자기 저장보다 작을 수 있다)
     setDraftRev((r) => Math.max(r, props.draftRev));
-    // 실패한 작업은 이전 서버 상태 기준이라 버린다(다시 보내면 새 서버 값을 덮어쓴다).
-    // "error"는 저장이 모두 끝났을 때만 정해지므로, 저장 중("saving")이면 끝날 때 end()가 다시 정한다
-    failedOp.current = null;
-    setSave((s) => (s === "error" ? "saved" : s));
     // 열려 있던 시트는 옛 배치를 가리킬 수 있다
     setSheetFor(null);
     setDeleteOpen(false);
@@ -168,13 +227,32 @@ export function LineupEditor(props: Props) {
   const teams = [...new Set<TeamLabel>([...attendees.map((a) => a.label), ...matches.flatMap((m) => [m.home, m.away])])].sort();
   const LAST_MATCH = `${unit}는 1개 이상 있어야 해요`;
 
-  const begin = () => {
-    inflight.current += 1;
-    setSave("saving");
+  // 저장 상태: 보내는 중 → 저장 중, 큐가 비었으면 저장됨, 남았으면 끊김(오프라인)·실패(재시도)·차례 기다림
+  const save: SaveState =
+    busy || queue.flushing
+      ? "saving"
+      : queue.size === 0
+        ? "saved"
+        : !online
+          ? "offline"
+          : queue.failed
+            ? "error"
+            : "saving";
+
+  // 큐에 넣지 않는 작업은 끊겼으면 하지 않는다
+  const blockedOffline = () => {
+    if (navigator.onLine) return false;
+    toast(OFFLINE);
+    return true;
   };
-  const end = () => {
-    inflight.current -= 1;
-    if (inflight.current === 0) setSave(failedOp.current ? "error" : "saved");
+  // 서버 액션은 전달에 실패하면 던진다(ActionResult 거부는 값으로 온다). 던지면 끊김 안내 후 null
+  const attempt = async <T,>(p: Promise<T>): Promise<T | null> => {
+    try {
+      return await p;
+    } catch {
+      toast(OFFLINE);
+      return null;
+    }
   };
   const bumpRev = (rev: number) => setDraftRev((r) => Math.max(r, rev));
 
@@ -187,44 +265,93 @@ export function LineupEditor(props: Props) {
   // 토스트의 [다시 적용]은 나중에 눌리므로 그때의 최신 핸들러를 부른다(옛 렌더의 쿼터 목록을 쓰지 않도록)
   const latest = useRef<Handlers | null>(null);
 
-  // 낙관적으로 바로 그리고 저장한다. 실패하면 그 작업만 되돌리고 [다시 시도]에 남긴다. 저장됐는지 돌려준다.
-  // replay: [다시 적용]으로 다시 보내는 중(또 stale이면 보통 실패 문구)
-  const run = async (op: Op, replay = false): Promise<boolean> => {
+  // 낙관적으로 바로 그리고 큐에 넣는다. 저장됐는지 돌려준다(끊겨 있으면 다시 연결돼 보낼 때까지 기다린다).
+  // replay: [다시 적용]으로 다시 보내는 중(또 stale이면 서버 값을 다시 불러온다)
+  const run = (op: Op, replay = false): Promise<boolean> => {
     const before = (slots[op.matchId] ?? []).filter((s) => op.rows.some((r) => r.attendeeId === s.attendeeId));
     setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], op.rows) }));
-    begin();
-    // 저장은 한 줄로 보낸다: 앞 저장의 새 version이 반영된 뒤 그 값으로 보낸다
-    const res = await versions.enqueue(
-      (v) => saveSlots(op.matchId, op.rows, v.matches[op.matchId] ?? 0),
-      versions.forMatch(op.matchId),
-    );
-    if (res.ok) {
-      bumpRev(res.data.draftRev);
-    } else {
-      setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], before) }));
-      if (isStale(res)) {
-        if (replay) {
-          toast(SAVE_FAILED);
-          router.refresh();
-        } else conflict(res, () => void latest.current?.run(op, true));
-      } else if (STALE_REASONS.has(res.reason)) {
-        // 화면이 서버와 어긋났다. 다시 시도하지 않고 서버 값을 받아 draftRev로 다시 맞춘다
-        toast(SAVE_FAILED);
-        router.refresh();
-      } else {
-        failedOp.current = op;
-      }
+    const q = getQueue();
+    const queued = q.add(op.matchId, op.rows, versions.matchVersion(op.matchId));
+    let m = meta.current.get(queued.clientOpId);
+    if (!m) {
+      m = { before: new Map(), waiters: [], replay };
+      meta.current.set(queued.clientOpId, m);
     }
-    end();
-    return res.ok;
+    // 합친 작업이면 처음 바꾸기 전 값을 지킨다
+    for (const b of before) if (!m.before.has(b.attendeeId)) m.before.set(b.attendeeId, b);
+    const waiters = m.waiters;
+    const done = new Promise<boolean>((resolve) => waiters.push(resolve));
+    void q.flush();
+    return done;
   };
 
-  const retry = () => {
-    const op = failedOp.current;
-    if (!op) return;
-    failedOp.current = null;
-    void run(op);
+  // 큐에서 빠진 작업의 결과(Task 6 규칙). 거부된 작업은 되돌리되, 그 뒤에 줄 선 내 변경이 건드린 선수는 두고,
+  // stale이면 함께 뺀 같은 쿼터 작업까지 합쳐 [다시 적용] 하나로 보여준다
+  const onSettled = (s: Settled) => {
+    const ops = s.kind === "saved" ? [s.op] : [s.op, ...s.dropped];
+    const metas = ops.map((o) => meta.current.get(o.clientOpId));
+    for (const o of ops) meta.current.delete(o.clientOpId);
+    for (const m of metas) m?.waiters.forEach((w) => w(s.kind === "saved"));
+    if (s.kind === "saved") {
+      bumpRev(s.res.data.draftRev);
+      return;
+    }
+    const matchId = s.op.matchId;
+    const later = new Set(
+      getQueue()
+        .list()
+        .filter((o) => o.matchId === matchId)
+        .flatMap((o) => o.slots.map((r) => r.attendeeId)),
+    );
+    const before = new Map<string, Slot>();
+    for (const m of metas) for (const [id, row] of m?.before ?? []) if (!before.has(id)) before.set(id, row);
+    const restore = [...before.values()].filter((r) => !later.has(r.attendeeId));
+    if (restore.length > 0) setSlots((prev) => ({ ...prev, [matchId]: merge(prev[matchId] ?? [], restore) }));
+
+    const res = s.res;
+    // 다시 연 화면에서 불러온 작업은 되돌릴 값을 모르므로 서버 값을 다시 받는다
+    const known = metas[0] !== undefined;
+    if (isStale(res)) {
+      if (metas[0]?.replay) {
+        toast(SAVE_RELOADED);
+        router.refresh();
+      } else {
+        const rows = ops.reduce<Slot[]>((acc, o) => merge(acc, o.slots), []);
+        conflict(res, () => void latest.current?.run({ matchId, rows }, true));
+      }
+    } else if (STALE_REASONS.has(res.reason)) {
+      // 화면이 서버와 어긋났다. 다시 시도하지 않고 서버 값을 받아 draftRev로 다시 맞춘다
+      toast(SAVE_RELOADED);
+      router.refresh();
+    } else {
+      toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
+      if (!known) router.refresh();
+    }
   };
+
+  // 배지의 [재시도]: 큐를 바로 다시 보낸다
+  const retry = () => void getQueue().flush();
+
+  // 화면에 들어오면 남은 작업을 불러와 먼저 보내고(그다음 서버 값으로 맞춘다), 다시 연결되면 또 보낸다
+  useEffect(() => {
+    const q = getQueue();
+    // 불러온 작업은 한 번만 돌려받으므로(개발 모드처럼 effect가 두 번 돌아도) 언마운트 여부와 상관없이 덧입힌다
+    void q.restore().then((loaded) => {
+      if (loaded.length > 0) {
+        needsResync.current = true;
+        setSlots((prev) => withQueued(prev, loaded));
+      }
+      void q.flush();
+    });
+    const onOnline = () => {
+      needsResync.current = true;
+      void q.flush();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+    // 큐는 화면마다 하나(getQueue는 처음 한 번 만든다). 화면에 들어올 때만 돈다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const onMove = (id: string, x: number, d: number) => {
     const s = curSlots.find((p) => p.attendeeId === id);
@@ -268,21 +395,22 @@ export function LineupEditor(props: Props) {
 
   // 쿼터(id)에 이전 배치를 복사한다(쿼터 version 검사)
   const copyTo = async (matchId: string, replay = false) => {
-    if (busy && !replay) return;
+    if ((busy && !replay) || blockedOffline()) return;
     setBusy(true);
-    begin();
-    const res = await versions.enqueue((v) => copyPrevious(matchId, v.matches[matchId] ?? 0), versions.forMatch(matchId));
-    if (res.ok) {
+    // 성공하면 보낸 version에서 올랐다고 알린다(같은 쿼터에 줄 선 저장이 따라 올린다)
+    const res = await attempt(versions.enqueue((v) => copyPrevious(matchId, v.matches[matchId] ?? 0), versions.forMatch(matchId)));
+    if (!res) {
+      // 끊겨서 보내지 못했다(안내는 attempt가 했다)
+    } else if (res.ok) {
       setSlots((prev) => ({ ...prev, [matchId]: res.data.slots }));
       bumpRev(res.data.draftRev);
       toast("이전 배치를 복사했어요");
     } else if (isStale(res) && !replay) {
       conflict(res, () => void latest.current?.copyTo(matchId, true));
     } else {
-      toast(res.reason === "nothing_to_copy" ? reasonCopy("nothing_to_copy") : SAVE_FAILED);
+      toast(res.reason === "nothing_to_copy" ? reasonCopy("nothing_to_copy") : res.reason === "stale" ? SAVE_RELOADED : SAVE_FAILED);
       if (res.reason === "stale") router.refresh();
     }
-    end();
     setBusy(false);
   };
   const onCopy = () => {
@@ -290,17 +418,20 @@ export function LineupEditor(props: Props) {
   };
 
   const onAdd = async (replay = false) => {
-    if (busy && !replay) return;
+    if ((busy && !replay) || blockedOffline()) return;
     setBusy(true);
-    begin();
-    const res = await versions.enqueue(
-      (v) => addMatch(gameId, v.game),
-      (r, sent) => {
-        versions.forGame(r, sent);
-        if (r.ok) versions.setMatch(r.data.match.id, 0);
-      },
+    const res = await attempt(
+      versions.enqueue(
+        (v) => addMatch(gameId, v.game),
+        (r, sent) => {
+          versions.forGame(r, sent);
+          if (r.ok) versions.setMatch(r.data.match.id, 0);
+        },
+      ),
     );
-    if (res.ok) {
+    if (!res) {
+      // 끊겨서 보내지 못했다
+    } else if (res.ok) {
       const { match: m, slots: s, draftRev: rev } = res.data;
       const index = matches.length;
       setMatches((prev) => [...prev, m]);
@@ -312,21 +443,24 @@ export function LineupEditor(props: Props) {
     } else if (isStale(res) && !replay) {
       conflict(res, () => void latest.current?.onAdd(true));
     } else {
-      toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches") : SAVE_FAILED);
+      toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches") : res.reason === "stale" ? SAVE_RELOADED : SAVE_FAILED);
       if (res.reason === "stale") router.refresh();
     }
-    end();
     setBusy(false);
   };
 
   // 쿼터(id)를 지운다. 성공하면 앞 쿼터(첫 쿼터였으면 같은 자리의 새 쿼터)를 고른다
   const deleteById = async (id: string, replay = false) => {
-    if (busy && !replay) return;
+    if ((busy && !replay) || blockedOffline()) return;
     const index = Math.max(0, matches.findIndex((m) => m.id === id));
     const label = period(index);
     setBusy(true);
-    begin();
-    const res = await versions.enqueue((v) => deleteMatch(id, v.game), (r, sent) => versions.forGame(r, sent));
+    const res = await attempt(versions.enqueue((v) => deleteMatch(id, v.game), (r, sent) => versions.forGame(r, sent)));
+    if (!res) {
+      // 끊겨서 보내지 못했다(시트는 닫지 않아 다시 누를 수 있다)
+      setBusy(false);
+      return;
+    }
     if (res.ok) {
       setMatches((prev) => prev.filter((m) => m.id !== id));
       setSlots((prev) => {
@@ -346,7 +480,6 @@ export function LineupEditor(props: Props) {
       router.refresh();
     }
     setDeleteOpen(false);
-    end();
     setBusy(false);
   };
   const onDelete = () => {
@@ -358,12 +491,14 @@ export function LineupEditor(props: Props) {
   const onReorder = async (ids: string[], replay = false): Promise<string | null> => {
     // 시트가 busy 동안 [저장]을 막는다(여기는 겹친 호출만 막는 안전장치)
     if (busy && !replay) return reasonCopy("unknown", { fallback: SAVE_FAILED });
+    if (blockedOffline()) return null;
     const selected = match?.id;
     setBusy(true);
-    begin();
-    const res = await versions.enqueue((v) => reorderMatches(gameId, ids, v.game), (r, sent) => versions.forGame(r, sent));
+    const res = await attempt(versions.enqueue((v) => reorderMatches(gameId, ids, v.game), (r, sent) => versions.forGame(r, sent)));
     let message: string | null = null;
-    if (res.ok) {
+    if (!res) {
+      // 끊겨서 보내지 못했다(시트는 그대로 두어 다시 저장할 수 있다)
+    } else if (res.ok) {
       const byId = new Map(matches.map((m) => [m.id, m]));
       setMatches(ids.flatMap((id) => byId.get(id) ?? []));
       if (selected) setCur(Math.max(0, ids.indexOf(selected)));
@@ -385,7 +520,6 @@ export function LineupEditor(props: Props) {
     } else {
       message = reasonCopy(res.reason, { fallback: SAVE_FAILED });
     }
-    end();
     setBusy(false);
     return message;
   };
@@ -393,10 +527,14 @@ export function LineupEditor(props: Props) {
   // 추첨 뒤 선수 제외. 성공하면 모든 쿼터에서 그 선수를 빼고 고른 벤치 선수를 빈자리로 올린다(고른 쿼터는 그대로)
   const excludeInfo = excludeFor ? info.get(excludeFor) : undefined;
   const exclude = async (id: string, name: string, fills: ExcludeFill[], replay = false) => {
-    if (busy && !replay) return;
+    if ((busy && !replay) || blockedOffline()) return;
     setBusy(true);
-    begin();
-    const res = await versions.enqueue((v) => excludeAttendee(id, fills, v.game), (r, sent) => versions.forGame(r, sent));
+    const res = await attempt(versions.enqueue((v) => excludeAttendee(id, fills, v.game), (r, sent) => versions.forGame(r, sent)));
+    if (!res) {
+      // 끊겨서 보내지 못했다(시트는 그대로 두어 다시 누를 수 있다)
+      setBusy(false);
+      return;
+    }
     if (res.ok) {
       setSlots((prev) => applyExclusion(prev, id, fills));
       setAttendees((prev) => prev.filter((a) => a.id !== id));
@@ -409,7 +547,6 @@ export function LineupEditor(props: Props) {
       if (res.reason === "stale" || EXCLUDE_STALE.has(res.reason)) router.refresh();
     }
     setExcludeFor(null);
-    end();
     setBusy(false);
   };
   const onExclude = (fills: ExcludeFill[]) => {
@@ -419,14 +556,17 @@ export function LineupEditor(props: Props) {
   // [다시 적용]이 부를 최신 핸들러
   useEffect(() => {
     latest.current = { run, copyTo, onAdd, deleteById, onReorder, exclude };
+    settled.current = onSettled;
   });
 
   const onPublish = async () => {
     // 저장 중이거나 실패한 편집이 있으면 게시하지 않는다(게시본이 화면과 달라진다)
-    if (publishing || save !== "saved") return;
+    if (publishing || save !== "saved" || blockedOffline()) return;
     setPublishing(true);
-    const res = await publishGame(gameId);
-    if (res.ok) {
+    const res = await attempt(publishGame(gameId));
+    if (!res) {
+      // 끊겨서 게시하지 못했다
+    } else if (res.ok) {
       // 서버 응답을 기다리지 않고 게시 바를 바로 "게시됨"으로 바꾼다
       setPublishedRev((r) => Math.max(r, res.data.publishedRev));
       setEverPublished(true);
@@ -450,7 +590,7 @@ export function LineupEditor(props: Props) {
         backHref={backHref}
         right={
           <>
-            <SaveBadge state={save} onRetry={retry} />
+            <SaveBadge state={save} count={queue.size} onRetry={retry} />
             <SettingsLink href={settingsHref} />
           </>
         }
