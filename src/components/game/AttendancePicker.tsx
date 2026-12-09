@@ -544,10 +544,13 @@ export function AttendancePicker({
                   {tempRows.map((r) => (
                     <li key={r.id} className="flex min-h-14 items-center gap-3 px-1 py-2">
                       <Avatar />
-                      <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
-                        <span className="truncate">{r.name}</span>
-                        <Chip>게스트</Chip>
-                        {r.bundle != null && <BundleBadge no={r.bundle} />}
+                      {/* 이름이 길어도 칩이 이름을 밀어내지 않게 이름 줄과 칩 줄을 나눈다 */}
+                      <span className="flex min-w-0 flex-1 flex-col gap-1">
+                        <span className="truncate text-[15px] font-semibold">{r.name}</span>
+                        <span className="flex items-center gap-1.5">
+                          <Chip>게스트</Chip>
+                          {r.bundle != null && <BundleBadge no={r.bundle} />}
+                        </span>
                       </span>
                       <TextAction label={`${r.name} 이름 수정`} onClick={() => setRenaming(r)}>
                         이름 수정

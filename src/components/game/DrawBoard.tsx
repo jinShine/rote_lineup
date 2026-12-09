@@ -121,7 +121,7 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
   };
 
   const goLineup = async () => {
-    const href = `/t/${teamId}/g/${gameId}/lineup`;
+    const href = `/t/${teamId}/g/${gameId}/lineup?from=draw`;
     if (!changed) return router.push(href);
     setSaving(true);
     const res = await commitDraw(gameId, teams);

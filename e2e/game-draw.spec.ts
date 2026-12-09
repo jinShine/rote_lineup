@@ -49,7 +49,7 @@ test("4명 2팀 추첨 → 이름 교환 → [라인업 짜기]로 팀 배정과
   expect((await readDraw(gameId)).placementCount).toBe(0);
 
   await page.getByRole("button", { name: "라인업 짜기" }).click();
-  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup?from=draw`);
 
   const db = await readDraw(gameId);
   expect(Object.entries(db.teamOf).filter(([, t]) => t === "A").map(([n]) => n).sort()).toEqual([...after.A].sort());

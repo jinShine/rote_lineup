@@ -12,20 +12,23 @@ import type { TeamLabel } from "@/lib/teamColors";
 import { UUID_RE } from "@/lib/validate";
 
 type Params = Promise<{ teamId: string; gameId: string }>;
+type SearchParams = Promise<{ from?: string }>;
 
-export default function LineupPage({ params }: { params: Params }) {
+export default function LineupPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
       <Suspense fallback={<PageSkeleton />}>
-        <Lineup params={params} />
+        <Lineup params={params} searchParams={searchParams} />
       </Suspense>
     </main>
   );
 }
 
-async function Lineup({ params }: { params: Params }) {
+async function Lineup({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   await connection();
   const { teamId, gameId } = await params;
+  // 추첨 화면에서 들어왔을 때만 뒤로가기가 추첨으로 간다. 홈·공유 화면 등에서 왔으면 팀 홈으로
+  const fromDraw = (await searchParams).from === "draw";
   const me = await getMembership(teamId);
   if (!me) redirect("/");
   if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
@@ -108,7 +111,7 @@ async function Lineup({ params }: { params: Params }) {
       matchVersions={matchVersions}
       publishedRev={game.published_rev}
       everPublished={game.published_at !== null}
-      backHref={drawHref}
+      backHref={fromDraw ? drawHref : `/t/${teamId}`}
       settingsHref={`/t/${teamId}/g/${gameId}/settings`}
       shareHref={`/t/${teamId}/g/${gameId}/share`}
     />

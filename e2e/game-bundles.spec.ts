@@ -152,5 +152,5 @@ test("추첨 뒤 참석자가 제외돼 묶음이 고르지 않게 돼도 확정
   await page.getByRole("dialog").getByRole("button", { name: "다시 추첨" }).click();
   await expect(page.getByRole("group", { name: "A팀" }).getByText("3명")).toBeVisible();
   await page.getByRole("button", { name: "라인업 짜기" }).click();
-  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup?from=draw`);
 });

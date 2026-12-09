@@ -233,3 +233,20 @@ test("쿼터 삭제: 경기장 아래 [🗑 3Q 삭제] → 확인하면 쿼터�
   await expect(quarterChips(view)).toHaveCount(n);
   await anon.close();
 });
+
+test("홈에서 연 라인업의 뒤로가기는 홈으로, 추첨에서 온 라인업은 추첨으로 간다", async ({ page }) => {
+  const { teamId, gameId, href } = await setupLineup("뒤로가기 FC");
+  await loginAs(page, "owner");
+
+  // 홈 카드 → 라인업 → 뒤로 = 팀 홈
+  await page.goto(`/t/${teamId}`);
+  await page.locator(`a[href="${href}"]`).first().click();
+  await page.waitForURL(`**${href}`);
+  await page.getByRole("link", { name: "뒤로" }).click();
+  await page.waitForURL(`**/t/${teamId}`);
+
+  // 추첨 화면에서 들어온 라인업 → 뒤로 = 추첨
+  await page.goto(`${href}?from=draw`);
+  await page.getByRole("link", { name: "뒤로" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw`);
+});

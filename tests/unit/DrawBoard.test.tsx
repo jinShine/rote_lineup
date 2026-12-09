@@ -180,7 +180,7 @@ describe("DrawBoard 확정된 추첨", () => {
     const user = setup({ committed: true });
     await user.click(screen.getByRole("button", { name: "라인업 짜기" }));
     expect(commitDraw).not.toHaveBeenCalled();
-    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup");
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup?from=draw");
   });
 });
 
@@ -191,7 +191,7 @@ describe("DrawBoard 라인업 짜기", () => {
     await user.click(nameButton("김민수"));
     await user.click(nameButton("최유리"));
     await user.click(screen.getByRole("button", { name: "라인업 짜기" }));
-    await waitFor(() => expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup?from=draw"));
     expect(commitDraw).toHaveBeenCalledWith("g1", { A: ["p3", "p1", "p2"], B: ["p0", "p4", "p5"], C: [] });
   });
 
