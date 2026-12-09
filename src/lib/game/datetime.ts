@@ -55,3 +55,8 @@ export function seoulDateTime(iso: string): { date: string; time: string } {
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
   return { date: `${get("year")}-${get("month")}-${get("day")}`, time: `${get("hour")}:${get("minute")}` };
 }
+
+// 서울 날짜 기준 오늘 0시(ISO). "다가오는 경기"와 "지난 경기"를 나누는 기준
+export function seoulStartOfToday(now: Date = new Date()): string {
+  return toSeoulIso(seoulDatePlus(0, now), "00:00");
+}

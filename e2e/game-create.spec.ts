@@ -26,7 +26,7 @@ test("경기를 만들면 참석자 화면으로 이동하고 홈에 경기 카�
   await expect(page.getByText("12월 19일 (토) 19:00")).toBeVisible();
   await expect(page.getByText("상암 풋살장 B구장")).toBeVisible();
   await expect(page.getByText("풋살 5대5 · 3팀 · 6쿼터 · 참석 0명")).toBeVisible();
-  await expect(page.getByText("초안")).toBeVisible();
+  await expect(page.getByText("참석자 고르는 중")).toBeVisible();
   await expect(page.getByRole("link", { name: "＋ 라인업 짜기" })).toBeVisible();
 });
 

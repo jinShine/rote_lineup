@@ -1,4 +1,3 @@
-import { isDrawn } from "@/lib/game/drawn";
 import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -8,11 +7,12 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { getMembership } from "@/lib/auth";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InviteCopyRow } from "@/features/teams/InviteCopyRow";
-import { Chip } from "@/components/ui/Chip";
-import { formatGameDate } from "@/lib/game/datetime";
-import { periodCount } from "@/lib/game/periods";
+import { seoulStartOfToday } from "@/lib/game/datetime";
+import { GAME_LIST_SELECT, GameListCard, type GameListItem } from "@/components/game/GameListCard";
 
 const SPORT_LABEL = { futsal: "풋살", soccer: "축구" } as const;
+// 홈에 보이는 지난 경기 수. 나머지는 /games에서 본다
+const PAST_ON_HOME = 3;
 
 export default function TeamHomePage({ params }: { params: Promise<{ teamId: string }> }) {
   return (
@@ -40,14 +40,27 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
     .maybeSingle();
   if (!team) redirect("/");
 
-  // 가장 최근 starts_at 경기 1건. 추첨 여부는 참석자의 side_id로 판단한다
-  const { data: game } = await supabase
-    .from("games")
-    .select("id, starts_at, venue, sport, period_mode, format, team_count, status, matches(id), attendees(side_id, excluded_at)")
-    .eq("team_id", teamId)
-    .order("starts_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
+  // 서울 기준 오늘 0시부터는 "다가오는 경기"(가까운 순, 전부), 그 전은 "지난 경기"(최근 순 3개)
+  const today = seoulStartOfToday();
+  const [{ data: upcomingRows }, { data: pastRows }] = await Promise.all([
+    supabase
+      .from("games")
+      .select(GAME_LIST_SELECT)
+      .eq("team_id", teamId)
+      .gte("starts_at", today)
+      .order("starts_at", { ascending: true }),
+    // 3개 + 1개를 읽어 더 있는지만 확인한다
+    supabase
+      .from("games")
+      .select(GAME_LIST_SELECT)
+      .eq("team_id", teamId)
+      .lt("starts_at", today)
+      .order("starts_at", { ascending: false })
+      .limit(PAST_ON_HOME + 1),
+  ]);
+  const upcoming: GameListItem[] = upcomingRows ?? [];
+  const past: GameListItem[] = (pastRows ?? []).slice(0, PAST_ON_HOME);
+  const morePast = (pastRows ?? []).length > PAST_ON_HOME;
 
   const sport = SPORT_LABEL[team.default_sport as keyof typeof SPORT_LABEL] ?? "풋살";
   const role = me.role === "owner" ? "운영자" : "멤버";
@@ -66,12 +79,57 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
         <Avatar src={avatar} />
       </div>
 
-      {game ? <GameCard teamId={team.id} game={game} /> : (
+      {upcoming.length === 0 && past.length === 0 ? (
         <section className="rounded-[18px] border border-line bg-card p-4 text-center">
           <div className="text-[17px] font-extrabold">아직 경기가 없어요</div>
           <p className="mt-1 text-[13px] text-sub">팀원을 등록해두면 경기 만들 때 바로 고를 수 있어요.</p>
           <NewGameLink teamId={team.id} />
         </section>
+      ) : (
+        <>
+          <section aria-labelledby="home-upcoming">
+            <h2 id="home-upcoming" className="mb-2 text-xs font-bold text-sub">
+              다가오는 경기
+            </h2>
+            {upcoming.length > 0 ? (
+              <>
+                <div className="space-y-2.5">
+                  {upcoming.map((g) => (
+                    <GameListCard key={g.id} teamId={team.id} game={g} />
+                  ))}
+                </div>
+                <NewGameLink teamId={team.id} />
+              </>
+            ) : (
+              <div className="rounded-[18px] border border-line bg-card p-4 text-center">
+                <div className="text-[17px] font-extrabold">예정된 경기가 없어요</div>
+                <p className="mt-1 text-[13px] text-sub">다음 경기를 만들고 참석자를 골라 보세요.</p>
+                <NewGameLink teamId={team.id} />
+              </div>
+            )}
+          </section>
+
+          {past.length > 0 && (
+            <section aria-labelledby="home-past" className="mt-[18px]">
+              <h2 id="home-past" className="mb-2 text-xs font-bold text-sub">
+                지난 경기
+              </h2>
+              <div className="space-y-2.5">
+                {past.map((g) => (
+                  <GameListCard key={g.id} teamId={team.id} game={g} />
+                ))}
+              </div>
+              {morePast && (
+                <Link
+                  href={`/t/${team.id}/games`}
+                  className="mt-1 flex min-h-11 items-center justify-center text-[13px] font-bold text-sub"
+                >
+                  지난 경기 더 보기 →
+                </Link>
+              )}
+            </section>
+          )}
+        </>
       )}
 
       <div className="mb-2 mt-[18px] text-xs font-bold text-sub">우리 모임</div>
@@ -105,42 +163,5 @@ function NewGameLink({ teamId }: { teamId: string }) {
     >
       ＋ 라인업 짜기
     </Link>
-  );
-}
-
-type HomeGame = {
-  id: string;
-  starts_at: string;
-  venue: string | null;
-  sport: string;
-  period_mode: string;
-  format: number;
-  team_count: number;
-  status: string;
-  matches: { id: string }[];
-  attendees: { side_id: string | null; excluded_at: string | null }[];
-};
-
-function GameCard({ teamId, game }: { teamId: string; game: HomeGame }) {
-  const drawn = isDrawn(game.attendees);
-  const count = game.attendees.filter((a) => a.excluded_at === null).length;
-  const periods = periodCount(game.period_mode === "half" ? "half" : "quarter", game.matches.length);
-  const summary = `${SPORT_LABEL[game.sport as keyof typeof SPORT_LABEL] ?? "풋살"} ${game.format}대${game.format} · ${game.team_count}팀 · ${periods} · 참석 ${count}명`;
-  return (
-    <>
-      <Link
-        href={`/t/${teamId}/g/${game.id}/${drawn ? "lineup" : "attend"}`}
-        className="block rounded-[18px] border border-line bg-card p-4"
-      >
-        <div className="flex items-center">
-          <Chip tone={game.status === "published" ? "lime" : "default"}>{game.status === "published" ? "게시됨" : "초안"}</Chip>
-          <span className="flex-1" />
-          <span className="text-xs text-sub">{formatGameDate(game.starts_at)}</span>
-        </div>
-        <div className="mb-1 mt-3 text-[17px] font-extrabold">{game.venue ?? "장소 미정"}</div>
-        <div className="text-[13px] text-sub">{summary}</div>
-      </Link>
-      <NewGameLink teamId={teamId} />
-    </>
   );
 }
