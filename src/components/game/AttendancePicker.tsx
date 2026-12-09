@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
@@ -441,6 +441,8 @@ function RenameSheet({
   const [name, setName] = useState(row.name);
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // 숨겨진(Activity) 화면도 DOM에 남아서 고정 id를 쓰면 겹친다
+  const inputId = useId();
   const clean = normalizeName(name);
   const dup = clean !== row.name && taken.has(clean);
   const invalid = clean.length === 0 || clean.length > NAME_MAX;
@@ -459,11 +461,11 @@ function RenameSheet({
   return (
     <Sheet open onClose={onClose} title="이름 수정">
       <p className="mb-3 text-[13px] text-sub">이번 경기에만 쓰는 임시 선수 이름이에요.</p>
-      <label htmlFor="temp-name" className="mb-1.5 block text-xs font-bold text-sub">
+      <label htmlFor={inputId} className="mb-1.5 block text-xs font-bold text-sub">
         이름
       </label>
       <input
-        id="temp-name"
+        id={inputId}
         value={name}
         maxLength={NAME_MAX}
         aria-invalid={dup || invalid}

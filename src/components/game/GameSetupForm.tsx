@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { TeamBadge } from "@/components/ui/TeamBadge";
@@ -9,6 +9,7 @@ import { createGame, updateGameSettings } from "@/features/games/actions";
 import { canUseHalf, DEFAULT_FORMAT, FORMATS, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
 import { pairingAt, playCounts, recommendPeriods, TIME_DEFAULTS, TIME_RANGE, TIME_STEP } from "@/lib/game/periods";
 import { toSeoulIso } from "@/lib/game/datetime";
+import { useServerRev } from "@/lib/game/useServerRev";
 import type { TeamLabel } from "@/lib/teamColors";
 
 // 수정 모드(경기 설정 화면)에서 넘기는 저장된 값. 종목·장소·날짜·시간은 default* 로 넘긴다
@@ -26,6 +27,8 @@ export type GameSetupEdit = {
   pairs: [TeamLabel, TeamLabel][];
   // 저장 뒤 돌아갈 곳(추첨 뒤면 라인업, 아니면 참석자)
   returnHref: string;
+  // 서버 리비전(games.draft_rev). 바뀌면 입력을 저장된 값으로 다시 맞춘다
+  draftRev: number;
 };
 
 type Props = {
@@ -133,6 +136,37 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
   const [brk, setBrk] = useState<number>(edit?.brk ?? TIME_DEFAULTS.brk);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 제출에 성공해 다른 화면으로 떠났다는 표시. 화면이 숨겨질 때 상태를 되돌린다
+  const submitted = useRef(false);
+
+  // 입력을 지금 props(서버 값, 새 경기면 기본값)로 되돌린다
+  function resetFields() {
+    setDate(defaultDate);
+    setTime(defaultTime);
+    setVenue(defaultVenue);
+    setSport(defaultSport);
+    setFormat(edit?.format ?? DEFAULT_FORMAT[defaultSport]);
+    setTeamCount(edit?.teamCount ?? 2);
+    setPeriodMode(edit?.periodMode ?? "quarter");
+    setQmin(edit?.qmin ?? TIME_DEFAULTS.quarter[defaultSport]);
+    setRental(edit?.rental ?? TIME_DEFAULTS.rental);
+    setBrk(edit?.brk ?? TIME_DEFAULTS.brk);
+    setError(null);
+  }
+
+  // 경기 설정 화면은 Cache Components가 <Activity>로 보존한다. 저장된 값이 바뀌면(다른 사람의 수정 포함) 다시 맞춘다
+  useServerRev(edit?.draftRev ?? 0, resetFields);
+
+  // 제출 뒤 이동하면 이 화면은 숨겨진 채 남는다. 숨겨질 때 [저장]/[참석자 고르기]를 다시 쓸 수 있게 하고,
+  // 새 경기 폼은 기본값으로 되돌린다(다시 들어왔을 때 이전 경기 입력이 남지 않게).
+  // 누른 직후가 아니라 숨겨질 때 되돌려야 이동하는 동안 두 번 제출되지 않는다
+  const resetAfterSubmit = useEffectEvent(() => {
+    if (!submitted.current) return;
+    submitted.current = false;
+    setPending(false);
+    if (!edit) resetFields();
+  });
+  useLayoutEffect(() => () => resetAfterSubmit(), []);
 
   function changeSport(next: Sport) {
     setSport(next);
@@ -183,6 +217,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
       const res = await updateGameSettings(edit.gameId, input);
       if (res.ok) {
         toast("설정을 저장했어요");
+        submitted.current = true;
         router.push(edit.returnHref);
         return;
       }
@@ -192,6 +227,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
     }
     const res = await createGame(teamId, input);
     if (res.ok) {
+      submitted.current = true;
       router.push(`/t/${teamId}/g/${res.data.gameId}/attend`);
       return;
     }

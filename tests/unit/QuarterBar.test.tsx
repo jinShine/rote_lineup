@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QuarterBar } from "@/components/game/QuarterBar";
 
@@ -50,5 +50,59 @@ describe("QuarterBar", () => {
     expect(screen.getByRole("button", { name: /^후반/ })).toBeInTheDocument();
     // onAdd가 없으면 추가 버튼도 없다(보기 화면)
     expect(screen.queryByText("추가")).toBeNull();
+  });
+});
+
+// jsdom은 레이아웃이 없어서 크기와 위치를 흉내 낸다: 바 300px, 칩 58px + 간격 6px, 왼쪽 여백 18px
+describe("QuarterBar 가로 넘침", () => {
+  const six = Array.from({ length: 6 }, (_, i) => ({ id: `q${i}`, home: "A" as const, away: "B" as const }));
+  const chipIndex = (el: HTMLElement) => Array.from(el.parentElement?.children ?? []).indexOf(el);
+  beforeEach(() => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "NAV" ? 300 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      // 칩 6개 + 추가 칩 = 7개
+      return this.tagName === "NAV" ? 18 + 7 * 64 + 18 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "BUTTON" ? 18 + chipIndex(this) * 64 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "BUTTON" ? 58 : 0;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("오른쪽에 더 있으면 끝 페이드를 보여주고, 끝까지 스크롤하면 숨긴다", () => {
+    render(<QuarterBar matches={six} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    expect(screen.getByTestId("qbar-more")).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
+    nav.scrollLeft = 484 - 300;
+    fireEvent.scroll(nav);
+    expect(screen.queryByTestId("qbar-more")).toBeNull();
+  });
+
+  it("넘치지 않으면 페이드가 없다", () => {
+    render(<QuarterBar matches={six.slice(0, 2)} current={0} periodMode="quarter" onSelect={() => {}} />);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(300);
+    fireEvent.scroll(screen.getByRole("navigation"));
+    expect(screen.queryByTestId("qbar-more")).toBeNull();
+  });
+
+  it("선택된 칩이 보이도록 바만 가로로 스크롤한다(scrollIntoView를 쓰지 않는다)", () => {
+    const into = vi.fn();
+    HTMLElement.prototype.scrollIntoView = into;
+    const { rerender } = render(<QuarterBar matches={six} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
+    expect(nav.scrollLeft).toBe(0);
+    // 6Q 칩: 18 + 5*64 = 338 ~ 396 → 오른쪽 끝(여백 18 포함)이 보이도록
+    rerender(<QuarterBar matches={six} current={5} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    expect(nav.scrollLeft).toBe(396 + 18 - 300);
+    // 다시 1Q로 가면 왼쪽으로
+    rerender(<QuarterBar matches={six} current={0} periodMode="quarter" onSelect={() => {}} onAdd={() => {}} />);
+    expect(nav.scrollLeft).toBe(0);
+    expect(into).not.toHaveBeenCalled();
+    delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
   });
 });

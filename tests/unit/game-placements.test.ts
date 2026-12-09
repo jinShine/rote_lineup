@@ -6,6 +6,7 @@ import {
   reflowSlots,
   swapSlots,
   toTop,
+  type Slot,
 } from "@/lib/game/placements";
 import { PRESETS } from "@/lib/game/formats";
 
@@ -47,6 +48,33 @@ describe("reflowSlots", () => {
     const s = reflowSlots(defaultSlots(ids(7), PRESETS.futsal[5], 0), PRESETS.futsal[7]);
     expect(s.filter((x) => x.role === "field")).toHaveLength(7);
     expect(s.filter((x) => x.pos === null)).toHaveLength(0);
+  });
+
+  // 직접 옮긴 좌표가 있는 배치: 필드 5명(프리셋과 다른 x/d) + 벤치 3명
+  const moved: Slot[] = [
+    ...PRESETS.futsal[5].map((p, i) => ({ attendeeId: `f${i}`, role: "field" as const, pos: p.pos, x: 11 + i, d: 0.11 + i / 100 })),
+    ...["b0", "b1", "b2"].map((id) => ({ attendeeId: id, role: "bench" as const, pos: null, x: 0, d: 0 })),
+  ];
+
+  it("늘리면(5 → 7) 벤치 선수가 순서대로 preset[필드 수 + i] 자리를 받고, 기존 필드는 그대로다", () => {
+    const preset = PRESETS.futsal[7];
+    const s = reflowSlots(moved, preset);
+    const byId = new Map(s.map((x) => [x.attendeeId, x]));
+    expect(byId.get("b0")).toEqual({ attendeeId: "b0", role: "field", pos: preset[5].pos, x: preset[5].x, d: preset[5].d });
+    expect(byId.get("b1")).toEqual({ attendeeId: "b1", role: "field", pos: preset[6].pos, x: preset[6].x, d: preset[6].d });
+    // 자리가 모자란 벤치 선수는 벤치에 남는다
+    expect(byId.get("b2")).toEqual({ attendeeId: "b2", role: "bench", pos: null, x: 0, d: 0 });
+    for (const f of moved.slice(0, 5)) expect(byId.get(f.attendeeId)).toEqual(f);
+    expect(s).toHaveLength(moved.length);
+  });
+
+  it("줄이면(5 → 4) fields.slice(k)가 벤치로 가고, 남는 선수는 x/d·포지션이 그대로다", () => {
+    const s = reflowSlots(moved, PRESETS.futsal[4]);
+    const byId = new Map(s.map((x) => [x.attendeeId, x]));
+    for (const f of moved.slice(0, 4)) expect(byId.get(f.attendeeId)).toEqual(f);
+    expect(byId.get("f4")).toEqual({ attendeeId: "f4", role: "bench", pos: null, x: 0, d: 0 });
+    for (const id of ["b0", "b1", "b2"]) expect(byId.get(id)!.role).toBe("bench");
+    expect(s.map((x) => x.attendeeId).sort()).toEqual(moved.map((x) => x.attendeeId).sort());
   });
 });
 

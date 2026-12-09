@@ -50,11 +50,12 @@ describe("SharedLineup(보기 링크)", () => {
     expect(screen.getByRole("heading", { name: "12월 13일 (일) 19:00" })).toBeInTheDocument();
     expect(screen.getByText("상암 B구장 · 풋살 5대5 · 3팀")).toBeInTheDocument();
     const pitch = screen.getByTestId("pitch");
-    expect(within(pitch).getByRole("button", { name: "김민수, A팀, GK" })).toBeInTheDocument();
-    expect(within(pitch).getByRole("button", { name: "박서진, B팀, FW" })).toBeInTheDocument();
+    expect(within(pitch).getByText("김민수, A팀, GK")).toBeInTheDocument();
+    expect(within(pitch).getByText("박서진, B팀, FW")).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "벤치" })).getByText("이준호")).toBeInTheDocument();
-    // 편집용 선수 원이 아니다(터치 스크롤을 막지 않는다)
-    expect(within(pitch).getByRole("button", { name: "김민수, A팀, GK" }).style.touchAction).toBe("");
+    // 편집용 선수 원이 아니다(누를 수 없고 터치 스크롤을 막지 않는다)
+    expect(within(pitch).queryAllByRole("button")).toHaveLength(0);
+    expect(within(screen.getByRole("group", { name: "벤치" })).queryAllByRole("button")).toHaveLength(0);
     expect(screen.getByText("광고 없음")).toBeInTheDocument();
   });
 
@@ -65,8 +66,8 @@ describe("SharedLineup(보기 링크)", () => {
     expect(within(nav).queryByRole("button", { name: /추가/ })).toBeNull();
     await userEvent.setup().click(within(nav).getByRole("button", { name: /2Q/ }));
     const pitch = screen.getByTestId("pitch");
-    expect(within(pitch).getByRole("button", { name: "최유리, C팀, DF" })).toBeInTheDocument();
-    expect(within(pitch).queryByRole("button", { name: /김민수/ })).toBeNull();
+    expect(within(pitch).getByText("최유리, C팀, DF")).toBeInTheDocument();
+    expect(within(pitch).queryByText(/김민수/)).toBeNull();
   });
 
   it("장소가 없으면 요약에서 뺀다", () => {

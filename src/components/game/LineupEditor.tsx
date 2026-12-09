@@ -44,6 +44,10 @@ type Props = {
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
 type Op = { matchId: string; rows: Slot[] };
 
+// 다시 보내도 성공할 수 없는 실패(다른 사람이 다시 추첨해 선수·쿼터가 바뀐 경우 등).
+// [다시 시도] 대신 서버 값을 다시 받는다
+const STALE_REASONS = new Set(["invalid_slot", "not_found"]);
+
 const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
 const PUBLISH_FAILED = "게시하지 못했어요. 잠시 후 다시 시도해주세요.";
 // 게시 토스트를 잠깐 보여준 뒤 공유 화면으로 간다(프로토타입 v3)
@@ -79,13 +83,6 @@ export function LineupEditor(props: Props) {
     setPublishedRev((r) => Math.max(r, props.publishedRev));
     if (props.everPublished) setEverPublished(true);
   });
-  useServerRev(props.draftRev, () => {
-    setMatches(props.matches);
-    setSlots(props.slots);
-    setCur((c) => Math.min(c, Math.max(0, props.matches.length - 1)));
-    // 카운터는 큰 값을 쓴다(늦게 온 서버 값이 자기 저장보다 작을 수 있다)
-    setDraftRev((r) => Math.max(r, props.draftRev));
-  });
   const inflight = useRef(0);
   const shareTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 화면을 떠나면 공유 화면 이동 예약을 취소한다
@@ -93,6 +90,19 @@ export function LineupEditor(props: Props) {
     if (shareTimer.current) clearTimeout(shareTimer.current);
   }, []);
   const failedOp = useRef<Op | null>(null);
+  useServerRev(props.draftRev, () => {
+    setMatches(props.matches);
+    setSlots(props.slots);
+    setCur((c) => Math.min(c, Math.max(0, props.matches.length - 1)));
+    // 카운터는 큰 값을 쓴다(늦게 온 서버 값이 자기 저장보다 작을 수 있다)
+    setDraftRev((r) => Math.max(r, props.draftRev));
+    // 실패한 작업은 이전 서버 상태 기준이라 버린다(다시 보내면 새 서버 값을 덮어쓴다).
+    // "error"는 저장이 모두 끝났을 때만 정해지므로, 저장 중("saving")이면 끝날 때 end()가 다시 정한다
+    failedOp.current = null;
+    setSave((s) => (s === "error" ? "saved" : s));
+    // 열려 있던 시트는 옛 배치를 가리킬 수 있다
+    setSheetFor(null);
+  });
 
   const match = matches[cur];
   const curSlots = (match && slots[match.id]) ?? [];
@@ -122,7 +132,13 @@ export function LineupEditor(props: Props) {
       bumpRev(res.data.draftRev);
     } else {
       setSlots((prev) => ({ ...prev, [op.matchId]: merge(prev[op.matchId] ?? [], before) }));
-      failedOp.current = op;
+      if (STALE_REASONS.has(res.reason)) {
+        // 화면이 서버와 어긋났다. 다시 시도하지 않고 서버 값을 받아 draftRev로 다시 맞춘다
+        toast(SAVE_FAILED);
+        router.refresh();
+      } else {
+        failedOp.current = op;
+      }
     }
     end();
   };

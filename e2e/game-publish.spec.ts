@@ -17,6 +17,9 @@ async function setupLineup(name: string) {
 
 const pitchToken = (page: Page, name: string) => page.getByTestId("pitch").getByRole("button", { name: new RegExp(`^${name},`) });
 const benchChip = (page: Page, name: string) => page.getByRole("group", { name: "벤치" }).getByRole("button", { name: new RegExp(`^${name},`) });
+// 보기 링크는 읽기 전용이라 선수가 버튼이 아니다. 화면 읽기용 글("이름, A팀, 포지션")로 찾는다
+const viewToken = (page: Page, name: string) => page.getByTestId("pitch").getByText(new RegExp(`^${name},`));
+const viewBench = (page: Page, name: string) => page.getByRole("group", { name: "벤치" }).getByText(new RegExp(`^${name},`));
 
 test("게시 → 공유 화면 → 로그인 없는 보기 링크. 게시 뒤 편집은 다시 게시할 때까지 보이지 않는다", async ({ page, browser }) => {
   const { teamId, gameId, href } = await setupLineup("게시 FC");
@@ -55,8 +58,8 @@ test("게시 → 공유 화면 → 로그인 없는 보기 링크. 게시 뒤 �
   await view.goto(viewUrl);
   await expect(view.getByText("게시 FC")).toBeVisible();
   await expect(view.getByText("상암 B구장 · 풋살 5대5 · 2팀")).toBeVisible();
-  await expect(pitchToken(view, fieldA.name)).toBeVisible();
-  await expect(benchChip(view, benchA.name)).toBeVisible();
+  await expect(viewToken(view, fieldA.name)).toBeVisible();
+  await expect(viewBench(view, benchA.name)).toBeVisible();
   await expect(view.getByText("광고 없음")).toBeVisible();
   // 편집 UI가 없다
   await expect(view.getByRole("button", { name: /추가/ })).toHaveCount(0);
@@ -75,16 +78,16 @@ test("게시 → 공유 화면 → 로그인 없는 보기 링크. 게시 뒤 �
 
   // 보기 화면은 게시 전 배치 그대로
   await view.reload();
-  await expect(pitchToken(view, fieldA.name)).toBeVisible();
-  await expect(benchChip(view, benchA.name)).toBeVisible();
+  await expect(viewToken(view, fieldA.name)).toBeVisible();
+  await expect(viewBench(view, benchA.name)).toBeVisible();
 
   // 다시 게시하면 같은 링크에 반영된다
   await page.getByRole("button", { name: "게시하기" }).click();
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/share`);
   await expect(page.getByRole("link", { name: "참석자 화면으로 보기 →" })).toHaveAttribute("href", path!);
   await view.reload();
-  await expect(pitchToken(view, benchA.name)).toBeVisible();
-  await expect(benchChip(view, fieldA.name)).toBeVisible();
+  await expect(viewToken(view, benchA.name)).toBeVisible();
+  await expect(viewBench(view, fieldA.name)).toBeVisible();
 
   await anon.close();
 });

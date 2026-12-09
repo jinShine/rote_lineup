@@ -33,7 +33,7 @@ async function GameSettings({ params }: { params: Params }) {
   const supabase = await createServerSupabase();
   const { data: game } = await supabase
     .from("games")
-    .select("id, starts_at, venue, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes")
+    .select("id, starts_at, venue, sport, period_mode, format, team_count, quarter_minutes, rental_minutes, break_minutes, draft_rev")
     .eq("id", gameId)
     .eq("team_id", teamId)
     .maybeSingle();
@@ -78,6 +78,7 @@ async function GameSettings({ params }: { params: Params }) {
           drawn,
           pairs,
           returnHref,
+          draftRev: game.draft_rev,
         }}
       />
     </>

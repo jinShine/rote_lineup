@@ -145,6 +145,14 @@ describe("AttendancePicker 명단 불러오기", () => {
     expect(renameTemp).not.toHaveBeenCalled();
   });
 
+  it("이름 수정 입력의 id는 고정값이 아니다(숨겨진 Activity 화면과 겹치지 않게)", async () => {
+    const user = setup({ attendees: [{ id: "a1", playerId: null, tempName: "용병1", name: "용병1" }] });
+    await user.click(screen.getByRole("button", { name: "용병1 이름 수정" }));
+    const input = screen.getByLabelText("이름");
+    expect(input.id).not.toBe("temp-name");
+    expect(input.id).not.toBe("");
+  });
+
   it("추첨 뒤에는 읽기 전용으로 보여주고 안내한다", () => {
     setup({
       drawn: true,

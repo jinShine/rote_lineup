@@ -9,6 +9,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InviteCopyRow } from "@/features/teams/InviteCopyRow";
 import { Chip } from "@/components/ui/Chip";
 import { formatGameDate } from "@/lib/game/datetime";
+import { periodCount } from "@/lib/game/periods";
 
 const SPORT_LABEL = { futsal: "풋살", soccer: "축구" } as const;
 
@@ -122,7 +123,7 @@ type HomeGame = {
 function GameCard({ teamId, game }: { teamId: string; game: HomeGame }) {
   const drawn = game.attendees.some((a) => a.side_id !== null);
   const count = game.attendees.filter((a) => a.excluded_at === null).length;
-  const periods = game.period_mode === "half" ? "전후반" : `${game.matches.length}쿼터`;
+  const periods = periodCount(game.period_mode === "half" ? "half" : "quarter", game.matches.length);
   const summary = `${SPORT_LABEL[game.sport as keyof typeof SPORT_LABEL] ?? "풋살"} ${game.format}대${game.format} · ${game.team_count}팀 · ${periods} · 참석 ${count}명`;
   return (
     <>

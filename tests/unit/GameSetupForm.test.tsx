@@ -1,3 +1,4 @@
+import { Activity } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -129,6 +130,7 @@ const EDIT: GameSetupEdit = {
     ["A", "B"],
   ],
   returnHref: "/t/t1/g/g1/lineup",
+  draftRev: 3,
 };
 
 function setupEdit(edit: Partial<GameSetupEdit> = {}, sport: "futsal" | "soccer" = "futsal") {
@@ -229,5 +231,52 @@ describe("GameSetupForm 수정 모드", () => {
     await user.click(screen.getByRole("button", { name: "저장" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("추첨 뒤에는 종목과 팀 수를 바꿀 수 없어요");
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+// Cache Components는 다녀온 화면을 <Activity>로 숨겨 두었다가 다시 보여준다
+describe("GameSetupForm Activity로 보존된 화면", () => {
+  const form = (mode: "visible" | "hidden", edit?: GameSetupEdit) => (
+    <Activity mode={mode}>
+      <GameSetupForm teamId="t1" defaultSport="futsal" defaultVenue="상암" defaultDate="2026-12-16" defaultTime="19:00" edit={edit} />
+    </Activity>
+  );
+
+  it("경기를 만든 뒤 화면이 숨겨졌다 다시 보이면 [참석자 고르기]가 활성이고 입력이 기본값이다", async () => {
+    createGame.mockResolvedValue({ ok: true, data: { gameId: "g1" } });
+    const { rerender } = render(form("visible"));
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("장소"));
+    await user.type(screen.getByLabelText("장소"), "난지");
+    await user.click(screen.getByRole("button", { name: /^3팀/ }));
+    await user.click(screen.getByRole("button", { name: "참석자 고르기" }));
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/attend");
+    rerender(form("hidden"));
+    rerender(form("visible"));
+    expect(screen.getByRole("button", { name: "참석자 고르기" })).toBeEnabled();
+    expect(screen.getByLabelText("장소")).toHaveValue("상암");
+    expect(pressed("2팀")).toBe("true");
+  });
+
+  it("설정을 저장한 뒤 다시 들어오면 [저장]이 활성이다", async () => {
+    updateGameSettings.mockResolvedValue({ ok: true, data: undefined });
+    const { rerender } = render(form("visible", EDIT));
+    await userEvent.setup().click(screen.getByRole("button", { name: "저장" }));
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup");
+    rerender(form("hidden", EDIT));
+    rerender(form("visible", { ...EDIT, draftRev: EDIT.draftRev + 1 }));
+    expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
+  });
+
+  it("서버 리비전(draftRev)이 바뀌면 서버 값으로 다시 맞춘다", async () => {
+    const { rerender } = render(form("visible", EDIT));
+    await userEvent.setup().click(screen.getByRole("button", { name: "5대5" }));
+    expect(pressed("5대5")).toBe("true");
+    // 리비전이 같으면 화면의 수정 중인 값을 그대로 둔다
+    rerender(form("visible", { ...EDIT, format: 6 }));
+    expect(pressed("5대5")).toBe("true");
+    rerender(form("visible", { ...EDIT, format: 6, qmin: 18, draftRev: EDIT.draftRev + 1 }));
+    expect(pressed("6대6")).toBe("true");
+    expect(screen.getByText("18분")).toBeInTheDocument();
   });
 });

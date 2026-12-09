@@ -147,4 +147,16 @@ describe("Pitch", () => {
     expect(capture).toHaveBeenCalledWith(1);
     delete (HTMLElement.prototype as Partial<HTMLElement>).setPointerCapture;
   });
+
+  it("읽기 전용(editable=false, onTap 없음)이면 선수 원·벤치가 버튼이 아니고, 이름·팀 글자·포지션을 글로 읽을 수 있다", () => {
+    render(<Pitch sport="futsal" view="all" home="A" away="B" tokens={tokens} editable={false} />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    const pitch = screen.getByTestId("pitch");
+    expect(within(pitch).getByText("김민수, A팀, GK")).toBeInTheDocument();
+    expect(within(pitch).getByText("박서진, B팀, DF")).toBeInTheDocument();
+    const bench = screen.getByRole("group", { name: "벤치" });
+    expect(within(bench).getByText("최유리, A팀, 벤치")).toBeInTheDocument();
+    // 포커스를 받지 않는다
+    expect(pitch.querySelectorAll("[tabindex], button")).toHaveLength(0);
+  });
 });

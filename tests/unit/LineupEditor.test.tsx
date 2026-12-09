@@ -1,8 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
-vi.mock("@/features/games/actions", () => ({ saveSlots: vi.fn(), addMatch: vi.fn(), copyPrevious: vi.fn(), publishGame: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+const saveSlots = vi.fn();
+const refresh = vi.fn();
+vi.mock("@/features/games/actions", () => ({
+  saveSlots: (...a: unknown[]) => saveSlots(...a),
+  addMatch: vi.fn(),
+  copyPrevious: vi.fn(),
+  publishGame: vi.fn(),
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh }) }));
 
 import { LineupEditor } from "@/components/game/LineupEditor";
 import type { Slot } from "@/lib/game/placements";
@@ -57,5 +65,62 @@ describe("LineupEditor 서버 값 다시 맞추기(Activity로 보존된 화면)
     const { rerender } = render(<LineupEditor {...base} />);
     rerender(<LineupEditor {...base} slots={oneBench} />);
     expect(benchCount()).toBe(0);
+  });
+});
+
+describe("LineupEditor 저장 실패와 서버 값 다시 맞추기", () => {
+  beforeEach(() => {
+    saveSlots.mockReset();
+    refresh.mockReset();
+  });
+
+  // 선수 원을 눌러 시트를 열고 '이 쿼터 포지션 변경'으로 저장을 일으킨다
+  async function changePos(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "김민수, A팀, DF" }));
+    await user.click(screen.getByRole("button", { name: /이 쿼터 포지션 변경/ }));
+    await user.click(screen.getByRole("button", { name: "GK" }));
+  }
+
+  it("일시적 실패 뒤 다른 사람의 변경으로 서버 값이 오면 '저장 실패'를 지우고 게시할 수 있다", async () => {
+    saveSlots.mockResolvedValue({ ok: false, reason: "unknown" });
+    const draft = { ...base, publishedRev: 0, everPublished: false };
+    const { rerender } = render(<LineupEditor {...draft} />);
+    const user = userEvent.setup();
+    await changePos(user);
+    expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "게시하기" })).toBeDisabled();
+
+    rerender(<LineupEditor {...draft} slots={oneBench} draftRev={4} />);
+    expect(screen.queryByText("저장 실패 · 다시 시도")).toBeNull();
+    expect(screen.getByText("저장됨")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "게시하기" })).toBeEnabled();
+  });
+
+  it("서버 값으로 다시 맞추면 열려 있던 선수 시트를 닫는다", async () => {
+    const { rerender } = render(<LineupEditor {...base} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "김민수, A팀, DF" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    rerender(<LineupEditor {...base} slots={oneBench} draftRev={4} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each(["invalid_slot", "not_found"])("%s면 되돌리고 다시 시도를 띄우지 않고 서버 값을 다시 받는다", async (reason) => {
+    saveSlots.mockResolvedValue({ ok: false, reason });
+    render(<LineupEditor {...base} />);
+    const user = userEvent.setup();
+    await changePos(user);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("저장 실패 · 다시 시도")).toBeNull();
+    expect(screen.getByText("저장됨")).toBeInTheDocument();
+    // 낙관적 변경은 되돌린다
+    expect(screen.getByRole("button", { name: "김민수, A팀, DF" })).toBeInTheDocument();
+  });
+
+  it("일시적 실패(unknown)는 [다시 시도]를 남기고 새로고침하지 않는다", async () => {
+    saveSlots.mockResolvedValue({ ok: false, reason: "unknown" });
+    render(<LineupEditor {...base} />);
+    await changePos(userEvent.setup());
+    expect(await screen.findByText("저장 실패 · 다시 시도")).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
   });
 });

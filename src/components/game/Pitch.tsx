@@ -51,6 +51,8 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
   const justDragged = useRef(false);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
 
+  // 끌 수도 누를 수도 없으면(보기 화면) 선수를 버튼이 아닌 요소로 그린다(눌러도 아무 일 없는 버튼을 두지 않는다)
+  const interactive = editable || onTap !== undefined;
   const single = view !== "all";
   const sides: [TeamLabel, Side][] = single ? [[view, "single"]] : [[home, "top"], [away, "bottom"]];
   const shown = tokens.filter((t) => sides.some(([l]) => l === t.label));
@@ -151,23 +153,9 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
           const left = dragging ? drag.x : t.x;
           const top = dragging ? drag.y : toTop(t.d, side);
           const bg = TEAM_COLORS[t.label];
-          return (
-            <button
-              key={t.attendeeId}
-              type="button"
-              data-attendee={t.attendeeId}
-              aria-label={`${t.name}, ${t.label}팀${t.pos ? `, ${t.pos}` : ""}`}
-              onPointerDown={(e) => onPointerDown(e, t)}
-              onPointerMove={onPointerMove}
-              onPointerUp={onPointerUp}
-              onPointerCancel={onPointerCancel}
-              onClick={() => onClick(t.attendeeId)}
-              className={`absolute flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 select-none flex-col items-center gap-[3px] px-1 py-0.5 [-webkit-touch-callout:none] ${
-                dragging ? "z-10 cursor-grabbing" : `z-[3] ${editable ? "cursor-grab" : ""}`
-              }`}
-              // 끌 수 있는 선수 원에서만 터치 스크롤을 막는다. 경기장 나머지 영역에서는 페이지가 스크롤된다
-              style={{ left: `${left}%`, top: `${top}%`, touchAction: editable ? "none" : undefined }}
-            >
+          const name = `${t.name}, ${t.label}팀${t.pos ? `, ${t.pos}` : ""}`;
+          const body = (
+            <>
               <span
                 className={`relative flex items-center justify-center rounded-full border-2 border-white/35 font-black shadow-[0_2px_6px_rgba(0,0,0,0.45)] transition-transform ${
                   small ? "h-[26px] w-[26px] text-[8px]" : "h-[34px] w-[34px] text-[10px]"
@@ -190,6 +178,38 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
               >
                 {t.name}
               </span>
+            </>
+          );
+          const place = "absolute flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 select-none flex-col items-center gap-[3px] px-1 py-0.5";
+          if (!interactive) {
+            // 읽기 전용: 누를 수 없는 요소. 화면 읽기에는 "이름, A팀, 포지션"을 글로 준다
+            return (
+              <div key={t.attendeeId} data-attendee={t.attendeeId} className={`${place} z-[3]`} style={{ left: `${left}%`, top: `${top}%` }}>
+                <span className="sr-only">{name}</span>
+                <span aria-hidden="true" className="contents">
+                  {body}
+                </span>
+              </div>
+            );
+          }
+          return (
+            <button
+              key={t.attendeeId}
+              type="button"
+              data-attendee={t.attendeeId}
+              aria-label={name}
+              onPointerDown={(e) => onPointerDown(e, t)}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerCancel}
+              onClick={() => onClick(t.attendeeId)}
+              className={`${place} [-webkit-touch-callout:none] ${
+                dragging ? "z-10 cursor-grabbing" : `z-[3] ${editable ? "cursor-grab" : ""}`
+              }`}
+              // 끌 수 있는 선수 원에서만 터치 스크롤을 막는다. 경기장 나머지 영역에서는 페이지가 스크롤된다
+              style={{ left: `${left}%`, top: `${top}%`, touchAction: editable ? "none" : undefined }}
+            >
+              {body}
             </button>
           );
         })}
@@ -197,21 +217,37 @@ export function Pitch({ sport, view, home, away, tokens, editable, onMove, onTap
       {bench.length > 0 && (
         <div role="group" aria-label="벤치" className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-sub">
           <span className="mr-0.5 font-bold">벤치</span>
-          {bench.map((t) => (
-            <button
-              key={t.attendeeId}
-              type="button"
-              data-attendee={t.attendeeId}
-              aria-label={`${t.name}, ${t.label}팀, 벤치`}
-              onClick={() => onTap?.(t.attendeeId)}
-              className="flex min-h-11 items-center"
-            >
+          {bench.map((t) => {
+            const chip = (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card2 py-[5px] pl-1.5 pr-2.5 text-[12px] font-bold text-text">
                 <TeamBadge label={t.label} />
                 {t.name}
               </span>
-            </button>
-          ))}
+            );
+            const name = `${t.name}, ${t.label}팀, 벤치`;
+            if (!interactive) {
+              return (
+                <div key={t.attendeeId} data-attendee={t.attendeeId} className="flex min-h-11 items-center">
+                  <span className="sr-only">{name}</span>
+                  <span aria-hidden="true" className="contents">
+                    {chip}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <button
+                key={t.attendeeId}
+                type="button"
+                data-attendee={t.attendeeId}
+                aria-label={name}
+                onClick={() => onTap?.(t.attendeeId)}
+                className="flex min-h-11 items-center"
+              >
+                {chip}
+              </button>
+            );
+          })}
         </div>
       )}
     </>

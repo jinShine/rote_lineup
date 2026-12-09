@@ -112,3 +112,32 @@ test("게시된 라인업에서 시간만 바꿔도 돌아온 라인업에 '게�
   await expect(bar).toContainText("게시 안 된 변경 1개");
   await expect(page.getByText("2Q · 16분")).toBeVisible();
 });
+
+test("설정을 저장하고 다시 들어와 한 번 더 저장할 수 있다", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "설정 두 번 FC");
+  await seedPlayers(teamId, NAMES);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 7 });
+  await seedAttendees(gameId, teamId, NAMES);
+  await drawGameAs("owner", gameId);
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+
+  // 첫 저장: 7대7 → 6대6
+  await page.getByRole("link", { name: "설정" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/settings`);
+  await page.getByRole("button", { name: "6대6" }).click();
+  await page.getByRole("button", { name: "저장" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
+  await expect.poll(async () => (await readGame(gameId)).format).toBe(6);
+
+  // 다시 들어오면(Activity로 보존된 설정 화면) 저장된 값이 보이고 [저장]이 활성이다
+  await page.getByRole("link", { name: "설정" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/settings`);
+  await expect(page.getByRole("button", { name: "6대6" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "저장" })).toBeEnabled();
+  await page.getByRole("button", { name: "5대5" }).click();
+  await page.getByRole("button", { name: "저장" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
+  await expect.poll(async () => (await readGame(gameId)).format).toBe(5);
+});

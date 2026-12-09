@@ -71,6 +71,11 @@ export function periodLabel(mode: PeriodMode, i: number, total: number): string 
   return total <= 2 ? half : `${Math.floor(i / 2) + 1}경기 ${half}`;
 }
 
+// 경기 수 요약(홈 카드 등). 단위는 경기 설정 추천 상자("지금 N하프 · 추천 M하프")와 같다
+export function periodCount(mode: PeriodMode, n: number): string {
+  return `${n}${mode === "half" ? "하프" : "쿼터"}`;
+}
+
 export function playCounts(pairs: [TeamLabel, TeamLabel][]): Record<TeamLabel, number> {
   const counts: Record<TeamLabel, number> = { A: 0, B: 0, C: 0 };
   for (const [a, b] of pairs) {
