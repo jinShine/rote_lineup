@@ -196,15 +196,19 @@ export async function readPlacements(gameId: string): Promise<PlacementRow[]> {
     .select("match_id, side_id, attendee_id, role, position_label, x, d")
     .in("match_id", [...orderOf.keys()]);
   if (error) throw error;
-  return (data ?? []).map((p) => ({
-    order: orderOf.get(p.match_id)!,
-    name: nameOf.get(p.attendee_id)!,
-    label: labelOf.get(p.side_id)!,
-    role: p.role,
-    pos: p.position_label,
-    x: p.x,
-    d: p.d,
-  }));
+  // ORDER BY 없는 읽기는 행 순서가 보장되지 않는다(행이 다시 쓰이거나 실행 계획이 바뀌면 달라진다).
+  // 두 번 읽은 결과를 toEqual로 비교하므로 쿼터 → 팀 → 이름 순으로 정렬해 돌려준다
+  return (data ?? [])
+    .map((p) => ({
+      order: orderOf.get(p.match_id)!,
+      name: nameOf.get(p.attendee_id)!,
+      label: labelOf.get(p.side_id)!,
+      role: p.role,
+      pos: p.position_label,
+      x: p.x,
+      d: p.d,
+    }))
+    .sort((a, b) => a.order - b.order || a.label.localeCompare(b.label) || a.name.localeCompare(b.name));
 }
 
 // 테스트 전용: 한 쿼터의 한 선수 배치를 직접 바꾼다
