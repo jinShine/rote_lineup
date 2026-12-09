@@ -238,7 +238,7 @@ export function LineupEditor(props: Props) {
       setCur(index);
       setViewPref(null);
       bumpRev(rev);
-      toast(`${period(index, index + 1)}을 추가했어요`);
+      toast(`${withObject(period(index, index + 1))} 추가했어요`);
     } else {
       toast(res.reason === "too_many_matches" ? "쿼터는 30개까지 만들 수 있어요" : SAVE_FAILED);
     }

@@ -5,10 +5,11 @@ import userEvent from "@testing-library/user-event";
 import { ToastProvider } from "@/components/ui/Toast";
 
 const deleteMatch = vi.fn();
+const addMatch = vi.fn();
 const refresh = vi.fn();
 vi.mock("@/features/games/actions", () => ({
   saveSlots: vi.fn(),
-  addMatch: vi.fn(),
+  addMatch: (...a: unknown[]) => addMatch(...a),
   copyPrevious: vi.fn(),
   publishGame: vi.fn(),
   deleteMatch: (...a: unknown[]) => deleteMatch(...a),
@@ -174,5 +175,18 @@ describe("LineupEditor 쿼터 삭제", () => {
     rerender(view("hidden"));
     rerender(view("visible"));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("LineupEditor 쿼터 추가 알림의 조사", () => {
+  it.each([
+    ["quarter", 3, "4Q를 추가했어요"],
+    ["half", 1, "후반을 추가했어요"],
+  ] as const)("%s %i개에서 추가하면 '%s'", async (periodMode, n, message) => {
+    addMatch.mockResolvedValue({ ok: true, data: { match: { id: "mx", home: "A", away: "B" }, slots: [], draftRev: 4 } });
+    const ms = three.slice(0, n);
+    const user = setup({ periodMode, matches: ms, slots: slotsFor(ms) });
+    await user.click(screen.getByRole("button", { name: /추가$/ }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 });

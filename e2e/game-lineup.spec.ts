@@ -145,7 +145,7 @@ test("쿼터를 추가하면 칩이 늘고 새 쿼터가 선택된다", async ({
   const n = await quarterChips(page).count();
   expect(n).toBeGreaterThan(0);
   await page.getByRole("button", { name: "＋ 쿼터 추가" }).click();
-  await expect(page.getByText(`${n + 1}Q을 추가했어요`)).toBeVisible();
+  await expect(page.getByText(`${n + 1}Q를 추가했어요`)).toBeVisible();
   await expect(quarterChips(page)).toHaveCount(n + 1);
   await expect(quarterChips(page).nth(n)).toHaveAttribute("aria-current", "true");
   await expect(page.getByText(`${n + 1}Q · 15분`)).toBeVisible();
