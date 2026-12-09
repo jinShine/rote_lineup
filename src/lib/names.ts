@@ -51,7 +51,8 @@ export function conflictKeys(items: PasteItem[], takenNames: Set<string>): Set<s
 
 // base + B..Z 중 비어 있는 첫 이름, 모두 쓰였으면 base2, base3 ...
 export function suggestName(name: string, taken: Set<string>): string {
-  const base = baseName(name)
+  // baseName이 비면(예: 'A') 원래 이름을 기본으로 쓴다
+  const base = baseName(name) || name.trim()
   for (let code = 66; code <= 90; code++) {
     const candidate = base + String.fromCharCode(code)
     if (!taken.has(candidate)) return candidate

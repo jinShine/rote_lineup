@@ -35,7 +35,8 @@ export async function uploadPhoto(playerId: string, file: File): Promise<Blob> {
     .from("player-photos")
     .upload(`${player.team_id}/${playerId}.jpg`, jpeg, { upsert: true, contentType: "image/jpeg" });
   if (uploadError) throw new Error("upload_failed");
-  await setPhotoPath(playerId);
+  const saved = await setPhotoPath(playerId);
+  if (!saved.ok) throw new Error(saved.reason);
   // 화면 미리보기에 줄인 사진을 쓸 수 있도록 돌려준다
   return jpeg;
 }

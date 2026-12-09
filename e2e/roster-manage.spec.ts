@@ -121,7 +121,7 @@ test("사진을 올리면 photo_path가 저장되고 서명 URL로 표시된다"
   await expect(page.getByText("사진을 바꿨어요")).toBeVisible();
   await expect.poll(async () => (await readPlayer(teamId, "김민수")).photo_path).toMatch(/\.jpg$/);
   await page.reload();
-  await expect(page.locator("ul img").first()).toHaveAttribute("src", /token=/);
+  await expect(page.getByRole("img", { name: "김민수 사진" })).toHaveAttribute("src", /token=/);
 });
 
 test("사진·연락처 지우기는 저장소 파일과 player_private 행까지 지운다", async ({ page }) => {

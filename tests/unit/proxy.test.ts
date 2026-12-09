@@ -11,6 +11,9 @@ describe("proxy matcher", () => {
       expect(matches(url), url).toBe(true);
     }
   });
+  it("/auth/callback은 실행되지 않는다(PKCE verifier 쿠키 보존)", () => {
+    expect(matches("/auth/callback?code=abc")).toBe(false);
+  });
   it("정적 파일·메타데이터 이미지에는 실행되지 않는다", () => {
     for (const url of [
       "/_next/static/chunks/app.js",

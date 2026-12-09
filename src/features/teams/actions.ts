@@ -2,16 +2,16 @@
 
 import { redirect } from "next/navigation";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { NAME_MAX, UUID_RE, normalizeName } from "@/lib/validate";
 
 // 오류 시 입력값을 돌려줘서 폼이 초기화돼도 값이 유지되게 한다
 export type CreateTeamState = { error: string; name: string; venue: string } | null;
 
-const NAME_MAX = 30;
 const VENUE_MAX = 60;
 
 // useActionState용 서버 액션: 검증 실패는 throw 대신 상태로 돌려준다
 export async function createTeam(_prev: CreateTeamState, formData: FormData): Promise<CreateTeamState> {
-  const name = String(formData.get("name") ?? "").trim();
+  const name = normalizeName(String(formData.get("name") ?? ""));
   const sport = String(formData.get("sport") ?? "futsal");
   const venue = String(formData.get("venue") ?? "").trim();
 
@@ -45,8 +45,6 @@ export async function createTeam(_prev: CreateTeamState, formData: FormData): Pr
 export type MemberActionResult =
   | { ok: true }
   | { ok: false; reason: "forbidden" | "last_owner" | "player_taken" | "failed" };
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // RPC 오류 문구를 화면용 사유로 바꾼다
 function memberReason(message: string): Extract<MemberActionResult, { ok: false }>["reason"] {

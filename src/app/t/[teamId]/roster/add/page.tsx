@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Header } from "@/components/ui/Header";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { getMembership } from "@/lib/auth";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { RosterAddForm } from "@/features/roster/RosterAddForm";
 import type { RosterEntry } from "@/lib/names";
 
@@ -13,7 +15,7 @@ type SearchParams = Promise<{ onboarding?: string }>;
 export default function RosterAddPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
-      <Suspense>
+      <Suspense fallback={<PageSkeleton />}>
         <RosterAdd params={params} searchParams={searchParams} />
       </Suspense>
     </main>
@@ -25,19 +27,10 @@ async function RosterAdd({ params, searchParams }: { params: Params; searchParam
   await connection();
   const { teamId } = await params;
   const { onboarding } = await searchParams;
-  const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/");
-
-  const { data: me } = await supabase
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const me = await getMembership(teamId);
   if (!me) redirect("/");
+  const supabase = await createServerSupabase();
+
 
   // 보관된 선수도 이름 중복 검사에 포함한다
   const { data: players } = await supabase.from("players").select("id, display_name, archived_at").eq("team_id", teamId);

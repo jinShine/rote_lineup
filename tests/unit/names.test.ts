@@ -39,6 +39,8 @@ describe('names', () => {
 
   it('suggestName', () => {
     expect(suggestName('홍길동', new Set(['홍길동']))).toBe('홍길동B')
+    // baseName이 비면 원래 이름을 기본으로 쓴다
+    expect(suggestName('A', new Set(['A']))).toBe('AB')
     expect(suggestName('김민수', new Set(['김민수B', '김민수C']))).toBe('김민수D')
     expect(suggestName('김민수B', new Set(['김민수B']))).toBe('김민수C')
     const all = new Set(['가', ...'BCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => (c === '가' ? c : `가${c}`)))

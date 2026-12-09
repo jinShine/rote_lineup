@@ -31,6 +31,34 @@ describe("Sheet", () => {
     fireEvent.click(screen.getByTestId("sheet-dim"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+  it("Escape로 onClose 호출", () => {
+    const onClose = vi.fn();
+    render(<Sheet open onClose={onClose} title="제목">내용</Sheet>);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+  it("열리면 시트 안 첫 포커스 대상에 포커스, 닫히면 열기 전 요소로 복귀", () => {
+    function Host({ open }: { open: boolean }) {
+      return (
+        <>
+          <button>열기</button>
+          <Sheet open={open} onClose={() => {}} title="제목"><input aria-label="이름" /></Sheet>
+        </>
+      );
+    }
+    const { rerender } = render(<Host open={false} />);
+    screen.getByText("열기").focus();
+    rerender(<Host open />);
+    expect(screen.getByLabelText("이름")).toHaveFocus();
+    rerender(<Host open={false} />);
+    expect(screen.getByText("열기")).toHaveFocus();
+  });
+  it("열려 있는 동안 body 스크롤을 잠근다", () => {
+    const { rerender } = render(<Sheet open onClose={() => {}} title="제목">내용</Sheet>);
+    expect(document.body.style.overflow).toBe("hidden");
+    rerender(<Sheet open={false} onClose={() => {}} title="제목">내용</Sheet>);
+    expect(document.body.style.overflow).not.toBe("hidden");
+  });
   it("시트 내부 클릭은 닫지 않음", () => {
     const onClose = vi.fn();
     render(<Sheet open onClose={onClose} title="제목">내용</Sheet>);
@@ -40,6 +68,12 @@ describe("Sheet", () => {
 });
 
 describe("Toast", () => {
+  it("메시지가 없어도 aria-live 영역이 항상 있다", () => {
+    render(<ToastProvider><span /></ToastProvider>);
+    const region = screen.getByRole("status");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    expect(region).toBeEmptyDOMElement();
+  });
   it("useToast로 메시지를 띄우고 자동으로 사라짐", () => {
     vi.useFakeTimers();
     function Trigger() {
@@ -71,6 +105,12 @@ describe("기본 컴포넌트", () => {
     expect(container.querySelector("svg")).not.toBeNull();
     rerender(<Avatar src="https://x.test/a.png" />);
     expect(container.querySelector("img")).toHaveAttribute("src", "https://x.test/a.png");
+  });
+  it("Avatar: no-referrer, http 주소는 https로 바꿔 렌더", () => {
+    const { container } = render(<Avatar src="http://x.test/a.png" />);
+    const img = container.querySelector("img")!;
+    expect(img).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(img).toHaveAttribute("src", "https://x.test/a.png");
   });
   it("Field는 label과 input을 연결", () => {
     render(<Field label="이름" />);

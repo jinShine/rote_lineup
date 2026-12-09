@@ -4,13 +4,15 @@ import { connection } from "next/server";
 import { Header } from "@/components/ui/Header";
 import { MemberList, type MemberRow, type PlayerOption } from "@/components/members/MemberList";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { getMembership } from "@/lib/auth";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 
 type Params = Promise<{ teamId: string }>;
 
 export default function MembersPage({ params }: { params: Params }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
-      <Suspense>
+      <Suspense fallback={<PageSkeleton />}>
         <Members params={params} />
       </Suspense>
     </main>
@@ -21,20 +23,11 @@ async function Members({ params }: { params: Params }) {
   // 세션 확인이 요청 시점 데이터를 쓰므로 렌더를 요청까지 미룬다
   await connection();
   const { teamId } = await params;
+  const me = await getMembership(teamId);
+  if (!me) redirect("/");
   const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/");
 
   // 역할은 서버에서만 판단한다. 멤버에게는 운영자 전용 컨트롤을 아예 렌더링하지 않는다
-  const { data: me } = await supabase
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!me) redirect("/");
   const isOwner = me.role === "owner";
 
   const [{ data: members }, { data: players }] = await Promise.all([
@@ -50,7 +43,7 @@ async function Members({ params }: { params: Params }) {
     playerName: m.player_id ? (nameOf.get(m.player_id) ?? null) : null,
     displayName: m.display_name,
     avatarUrl: m.avatar_url,
-    isMe: m.user_id === user.id,
+    isMe: m.user_id === me.userId,
   }));
 
   // 연결 수정 후보: 보관되지 않은 선수와 이미 연결된 여부

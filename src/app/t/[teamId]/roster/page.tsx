@@ -5,13 +5,15 @@ import { connection } from "next/server";
 import { Header } from "@/components/ui/Header";
 import { RosterManager, type RosterPlayer } from "@/components/roster/RosterManager";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { getMembership } from "@/lib/auth";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 
 type Params = Promise<{ teamId: string }>;
 
 export default function RosterPage({ params }: { params: Params }) {
   return (
     <main className="mx-auto flex w-full max-w-[430px] flex-1 flex-col">
-      <Suspense>
+      <Suspense fallback={<PageSkeleton />}>
         <Roster params={params} />
       </Suspense>
     </main>
@@ -22,20 +24,11 @@ async function Roster({ params }: { params: Params }) {
   // 세션 확인이 요청 시점 데이터를 쓰므로 렌더를 요청까지 미룬다
   await connection();
   const { teamId } = await params;
+  const me = await getMembership(teamId);
+  if (!me) redirect("/");
   const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/");
 
   // 역할은 서버에서만 판단한다. 멤버에게는 운영자 전용 데이터를 아예 보내지 않는다
-  const { data: me } = await supabase
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!me) redirect("/");
   const isOwner = me.role === "owner";
 
   const { data: team } = await supabase.from("teams").select("default_sport").eq("id", teamId).maybeSingle();

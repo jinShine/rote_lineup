@@ -1,9 +1,8 @@
 "use server";
 
 import { createServerSupabase } from "@/lib/supabase/server";
-
-const NAME_MAX = 30;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { getMembership } from "@/lib/auth";
+import { NAME_MAX, UUID_RE, normalizeName } from "@/lib/validate";
 
 export type JoinResult = { ok: true; teamId: string } | { ok: false; reason: "invite_invalid" | "failed" };
 export type ClaimResult =
@@ -40,25 +39,15 @@ export async function claimPlayer(teamId: string, playerId: string): Promise<Cla
 // 명단에 없는 사람: 새 선수를 만들고 바로 연결한다
 export async function createAndClaimPlayer(teamId: string, displayName: string): Promise<CreateAndClaimResult> {
   if (!UUID_RE.test(teamId)) return { ok: false, reason: "failed" };
-  const name = String(displayName ?? "").normalize("NFC").trim();
+  const name = normalizeName(String(displayName ?? ""));
   if (name.length === 0 || name.length > NAME_MAX) return { ok: false, reason: "invalid" };
 
-  const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, reason: "failed" };
-
   // 이미 다른 선수와 연결된 계정이면 새 선수를 만들지 않는다(빈 선수 카드가 남는 것을 막는다)
-  const { data: me } = await supabase
-    .from("team_members")
-    .select("player_id")
-    .eq("team_id", teamId)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const me = await getMembership(teamId);
   if (!me) return { ok: false, reason: "failed" };
-  if (me.player_id) return { ok: false, reason: "already_linked" };
+  if (me.playerId) return { ok: false, reason: "already_linked" };
 
+  const supabase = await createServerSupabase();
   const { data: player, error } = await supabase
     .from("players")
     .insert({ team_id: teamId, display_name: name })

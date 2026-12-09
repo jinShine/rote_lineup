@@ -112,7 +112,9 @@ export function PlayerEditSheet({
         setError(
           result.reason === "duplicate"
             ? "이미 같은 이름이 있어요. 구분할 이름을 붙여주세요."
-            : "이름은 1~30자로 입력해주세요.",
+            : result.reason === "invalid"
+              ? "이름은 1~30자로 입력해주세요."
+              : "저장하지 못했어요. 잠시 후 다시 시도해주세요.",
         );
         return false;
       }

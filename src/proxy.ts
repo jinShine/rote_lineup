@@ -25,10 +25,10 @@ export async function proxy(request: NextRequest) {
     },
   );
 
-  // 토큰 갱신 겸 세션 확인 (getUser는 서버에서 토큰을 검증한다)
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // 토큰 갱신 겸 세션 확인. getClaims는 JWT를 로컬에서 검증해 매 요청마다 Auth 서버를 부르지 않는다.
+  // 페이지의 권한 판단은 계속 getUser()/RLS에 맡긴다
+  const { data } = await supabase.auth.getClaims();
+  const user = data?.claims ?? null;
 
   if (!user && PROTECTED.test(request.nextUrl.pathname)) {
     const redirect = NextResponse.redirect(new URL("/", request.url));
@@ -41,7 +41,7 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // 제외: Next 정적 파일·이미지 최적화, 메타데이터 파일(파비콘·아이콘·OG 이미지), 이미지 확장자
-    "/((?!_next/static|_next/image|favicon\\.ico|icon\\.svg|apple-icon\\.png|opengraph-image|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    // 제외: /auth/callback(죽은 세션 쿠키 갱신이 PKCE verifier 쿠키를 지운다), Next 정적 파일·이미지 최적화, 메타데이터 파일(파비콘·아이콘·OG 이미지), 이미지 확장자
+    "/((?!auth/callback|_next/static|_next/image|favicon\\.ico|icon\\.svg|apple-icon\\.png|opengraph-image|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
   ],
 };

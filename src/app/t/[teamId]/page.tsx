@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Avatar } from "@/components/ui/Avatar";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { getMembership } from "@/lib/auth";
+import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { InviteCopyRow } from "@/features/teams/InviteCopyRow";
 
 const SPORT_LABEL = { futsal: "풋살", soccer: "축구" } as const;
@@ -11,7 +13,7 @@ const SPORT_LABEL = { futsal: "풋살", soccer: "축구" } as const;
 export default function TeamHomePage({ params }: { params: Promise<{ teamId: string }> }) {
   return (
     <main className="mx-auto w-full max-w-[430px] flex-1 px-[18px] pb-10 pt-4">
-      <Suspense>
+      <Suspense fallback={<PageSkeleton />}>
         <TeamHome params={params} />
       </Suspense>
     </main>
@@ -22,31 +24,20 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
   // 세션 만료 검사가 Date.now()를 쓰므로 요청 시점까지 렌더를 미룬다
   await connection();
   const { teamId } = await params;
-  const supabase = await createServerSupabase();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) redirect("/");
-
-  // RLS 때문에 멤버가 아니거나 강퇴된 경우 행이 보이지 않는다 -> 홈으로
-  const { data: team } = await supabase
-    .from("teams")
-    .select("id, name, default_sport, invite_token")
-    .eq("id", teamId)
-    .maybeSingle();
-  if (!team) redirect("/");
-
-  const { data: me } = await supabase
-    .from("team_members")
-    .select("role")
-    .eq("team_id", teamId)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  // 멤버가 아니거나 강퇴됐거나 teamId가 잘못되면 홈으로
+  const me = await getMembership(teamId);
   if (!me) redirect("/");
+
+  const supabase = await createServerSupabase();
+  const [{ data: team }, { data: auth }] = await Promise.all([
+    supabase.from("teams").select("id, name, default_sport, invite_token").eq("id", teamId).maybeSingle(),
+    supabase.auth.getUser(),
+  ]);
+  if (!team) redirect("/");
 
   const sport = SPORT_LABEL[team.default_sport as keyof typeof SPORT_LABEL] ?? "풋살";
   const role = me.role === "owner" ? "운영자" : "멤버";
-  const avatar = (user.user_metadata?.avatar_url as string | undefined) ?? null;
+  const avatar = (auth.user?.user_metadata?.avatar_url as string | undefined) ?? null;
 
   return (
     <>
