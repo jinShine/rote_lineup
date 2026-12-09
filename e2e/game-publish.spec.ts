@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs } from "./helpers/login";
 import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { readPlacements, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
+import { markPublished, readPlacements, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
 
 // 12명 → 5대5 두 팀, 팀마다 6명(쿼터마다 1명 벤치)
 const NAMES = ["김민수", "이준호", "박서진", "최유리", "정하늘", "강도윤", "윤서아", "임지후", "한예린", "오시우", "서하준", "신유나"];
@@ -109,4 +109,28 @@ test("보기 링크: 없는 토큰·게시 전·닫힌 링크는 안내 문구",
   await view.reload();
   await expect(view.getByRole("heading", { name: "운영자가 공유를 종료했어요" })).toBeVisible();
   await anon.close();
+});
+
+test("공유 화면 아래: [팀 홈으로]와 [참석자 화면으로 보기 →]가 나란히 있고, [팀 홈으로]는 모임 홈으로 간다", async ({ page }) => {
+  const { teamId, gameId } = await setupLineup("공유 홈 FC");
+  await markPublished(gameId);
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/share`);
+
+  const home = page.getByRole("link", { name: "팀 홈으로" });
+  const viewer = page.getByRole("link", { name: "참석자 화면으로 보기 →" });
+  await expect(home).toHaveAttribute("href", `/t/${teamId}`);
+  await expect(viewer).toHaveAttribute("target", "_blank");
+  const hb = (await home.boundingBox())!;
+  const vb = (await viewer.boundingBox())!;
+  for (const b of [hb, vb]) expect(b.height).toBeGreaterThanOrEqual(44);
+  expect(Math.abs(hb.y - vb.y)).toBeLessThan(1);
+  expect(hb.x).toBeLessThan(vb.x);
+  expect(vb.width).toBeGreaterThan(hb.width);
+  // 머리글 [뒤로]는 그대로 라인업
+  await expect(page.getByRole("link", { name: "뒤로" })).toHaveAttribute("href", `/t/${teamId}/g/${gameId}/lineup`);
+
+  await home.click();
+  await page.waitForURL(new RegExp(`/t/${teamId}$`));
+  await expect(page.getByText("공유 홈 FC")).toBeVisible();
 });

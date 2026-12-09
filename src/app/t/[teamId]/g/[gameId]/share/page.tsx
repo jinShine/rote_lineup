@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -60,13 +61,20 @@ async function Share({ params }: { params: Params }) {
         </div>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5">
+      <div className="fixed inset-x-0 bottom-0 z-20 mx-auto flex w-full max-w-[430px] gap-2 bg-gradient-to-b from-transparent to-bg to-30% px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-3.5">
+        {/* 공유를 마치고 모임 홈으로 */}
+        <Link
+          href={`/t/${teamId}`}
+          className="flex h-[54px] flex-1 items-center justify-center rounded-2xl border border-line bg-card2 text-base font-extrabold text-text transition-transform active:scale-[0.98]"
+        >
+          팀 홈으로
+        </Link>
         {/* 참석자가 보는 화면을 새 탭으로 연다 */}
         <a
           href={`/s/${game.share_token}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex h-[54px] w-full items-center justify-center rounded-2xl bg-lime text-base font-extrabold text-bg transition-transform active:scale-[0.98]"
+          className="flex h-[54px] flex-[2] items-center justify-center rounded-2xl bg-lime text-base font-extrabold text-bg transition-transform active:scale-[0.98]"
         >
           참석자 화면으로 보기 →
         </a>
