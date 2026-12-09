@@ -49,3 +49,16 @@ test("추첨 전 경기 설정에는 [🎲 팀 다시 추첨]이 없고, 그냥 
   await page.goto(`/t/${teamId}/g/${gameId}/draw`);
   await expect(page.getByRole("link", { name: "뒤로" })).toHaveAttribute("href", `/t/${teamId}/g/${gameId}/attend`);
 });
+
+test("추첨된 경기의 참석자 화면 하단 버튼은 [추첨 결과 보기 →]이고 확정된 팀을 보여준다", async ({ page }) => {
+  const { teamId, gameId } = await setup("결과 보기 FC");
+  await drawGameAs("owner", gameId);
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/attend`);
+
+  await expect(page.getByRole("link", { name: "팀 추첨하기" })).toHaveCount(0);
+  await page.getByRole("link", { name: "추첨 결과 보기 →" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw`);
+  await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "↻ 다시 추첨" })).toBeVisible();
+});

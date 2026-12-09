@@ -93,6 +93,20 @@ describe("AttendancePicker 카운터", () => {
   });
 });
 
+describe("AttendancePicker 추첨 뒤 하단 버튼", () => {
+  it("추첨된 경기는 [추첨 결과 보기 →]로 추첨 화면에 간다([팀 추첨하기]가 없다)", () => {
+    setup({ drawn: true, teamCount: 2, attendees: temps(4) });
+    expect(screen.getByRole("link", { name: "추첨 결과 보기 →" })).toHaveAttribute("href", "/t/t1/g/g1/draw");
+    expect(screen.queryByRole("link", { name: "팀 추첨하기" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "팀 추첨하기" })).toBeNull();
+  });
+
+  it("추첨 뒤 제외로 인원이 줄어도 결과 보기는 막지 않는다", () => {
+    setup({ drawn: true, teamCount: 2, attendees: temps(3) });
+    expect(screen.getByRole("link", { name: "추첨 결과 보기 →" })).toBeInTheDocument();
+  });
+});
+
 describe("AttendancePicker 명단 불러오기", () => {
   it("체크하면 바로 저장하고 ✓가 글자로 보인다", async () => {
     addAttendees.mockResolvedValue({ ok: true, data: { added: [{ id: "x1", playerId: "p1", tempName: null, name: "김민수" }] } });

@@ -577,12 +577,13 @@ export function AttendancePicker({
           </p>
         )}
         <Summary count={count} teamCount={teamCount} format={format} />
-        {canDraw ? (
+        {drawn || canDraw ? (
           <Link
             href={`/t/${teamId}/g/${gameId}/draw`}
             className="flex h-[54px] w-full items-center justify-center rounded-2xl bg-lime text-base font-extrabold text-bg transition-transform active:scale-[0.98]"
           >
-            팀 추첨하기
+            {/* 이미 추첨했으면 새로 뽑는 게 아니라 확정된 팀을 보러 간다 */}
+            {drawn ? "추첨 결과 보기 →" : "팀 추첨하기"}
           </Link>
         ) : (
           <Button variant="secondary" disabled>
