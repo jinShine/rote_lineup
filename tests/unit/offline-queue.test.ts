@@ -265,17 +265,55 @@ describe("SaveQueue 탭 둘·복원 순서·실패 수 (fix round 1)", () => {
     expect(q.failedCount).toBe(0);
   });
 
-  it("저장소가 깨져 메모리로 바꿀 때 옛 저장소의 작업을 지워 본다(다시 열 때 유령 재전송 방지)", async () => {
-    const clear = vi.fn(async () => {});
-    const broken: QueueStore = {
-      load: async () => [],
-      put: () => Promise.reject(new Error("QuotaExceededError")),
-      remove: async () => {},
-      clear,
+  it("저장소가 깨져 메모리로 바꿔도 이 큐가 지우는 작업만 옛 저장소에서 지운다(다른 경기 작업은 남는다)", async () => {
+    const disk = memoryStore();
+    // 다른 경기(g2)의 대기 작업과, 이 경기(g1)의 지난 작업
+    await disk.put({ clientOpId: "g2-op", gameId: "g2", matchId: "x0", slots: [row("a1", 1)], version: 0, createdAt: 1, sent: false });
+    await disk.put({ clientOpId: "g1-old", gameId: "g1", matchId: "m0", slots: [row("a1", 2)], version: 0, createdAt: 2, sent: false });
+    // g1 쓰기만 실패한다(용량 등)
+    const flaky: QueueStore = {
+      ...disk,
+      put: (op) => (op.gameId === "g1" ? Promise.reject(new Error("QuotaExceededError")) : disk.put(op)),
     };
-    const store = guardedStore(broken);
-    await store.put({ clientOpId: "z", gameId: "g1", matchId: "m0", slots: [], version: 0, createdAt: 1, sent: false });
-    expect(clear).toHaveBeenCalledTimes(1);
+    const store = guardedStore(flaky);
+    const server = fakeServer();
+    const { q, settled } = makeQueue(server, { store });
+    expect((await q.restore()).map((o) => o.clientOpId)).toEqual(["g1-old"]);
+    q.add("m1", [row("b1", 3)], 0);
+    await q.flush();
+    await q.idle();
+    expect(settled.map((x) => x.kind)).toEqual(["saved", "saved"]);
+    // 보낸 g1 작업은 옛 저장소에서도 지워져 다시 열 때 또 보내지 않고, g2 작업은 그대로다
+    expect((await disk.load("g1")).map((o) => o.clientOpId)).toEqual([]);
+    expect((await disk.load("g2")).map((o) => o.clientOpId)).toEqual(["g2-op"]);
+  });
+
+  it("합친 작업은 새 createdAt을 받고 큐 자리는 그대로다. 불러올 때는 createdAt, 같으면 id 순서", async () => {
+    const store = memoryStore();
+    const server = fakeServer();
+    let t = 100;
+    const q = new SaveQueue({
+      gameId: "g1",
+      store,
+      send: server.send,
+      isOnline: () => false,
+      onSettled: () => {},
+      newId: () => `op-${++seq}`,
+      now: () => ++t,
+    });
+    const x = q.add("m0", [row("a1", 1)], 0).op;
+    q.add("m1", [row("b1", 1)], 0);
+    const merged = q.add("m0", [row("a2", 2)], 0).op;
+    expect(merged.createdAt).toBe(103);
+    expect(q.list().map((o) => o.matchId)).toEqual(["m0", "m1"]);
+    expect(x).toBe(merged);
+    await q.idle();
+
+    await store.put({ clientOpId: "b", gameId: "g9", matchId: "m0", slots: [], version: 0, createdAt: 5, sent: false });
+    await store.put({ clientOpId: "a", gameId: "g9", matchId: "m1", slots: [], version: 0, createdAt: 5, sent: false });
+    await store.put({ clientOpId: "c", gameId: "g9", matchId: "m2", slots: [], version: 0, createdAt: 4, sent: false });
+    const other = new SaveQueue({ gameId: "g9", store, send: server.send, isOnline: () => false, onSettled: () => {} });
+    expect((await other.restore()).map((o) => o.clientOpId)).toEqual(["c", "a", "b"]);
   });
 });
 

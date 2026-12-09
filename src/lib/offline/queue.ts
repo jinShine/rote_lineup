@@ -29,8 +29,6 @@ export interface QueueStore {
   load(gameId: string): Promise<QueuedSave[]>;
   put(op: QueuedSave): Promise<void>;
   remove(clientOpId: string): Promise<void>;
-  // 모든 작업을 지운다(깨진 저장소를 버릴 때)
-  clear?(): Promise<void>;
 }
 
 export type SaveResult = Versioned<{ draftRev: number; version: number }>;
@@ -114,6 +112,8 @@ export class SaveQueue {
       const replaced = pending.clientOpId;
       pending.slots = mergeRows(pending.slots, rows);
       pending.clientOpId = (this.o.newId ?? newClientOpId)();
+      // 새 작업으로 저장되므로 만든 시각도 새로 받는다(큐 자리는 그대로)
+      pending.createdAt = (this.o.now ?? Date.now)();
       this.write(() => this.o.store.remove(replaced));
       this.persist(pending);
       this.changed();
@@ -166,7 +166,7 @@ export class SaveQueue {
     const known = new Set(this.ops.map((op) => op.clientOpId));
     const fresh = saved
       .filter((op) => op.gameId === this.o.gameId && !known.has(op.clientOpId))
-      .sort((a, b) => a.createdAt - b.createdAt);
+      .sort((a, b) => a.createdAt - b.createdAt || (a.clientOpId < b.clientOpId ? -1 : a.clientOpId > b.clientOpId ? 1 : 0));
     if (fresh.length > 0) {
       const at = this.ops.findIndex((op) => !op.sent);
       this.ops.splice(at < 0 ? this.ops.length : at, 0, ...fresh);
@@ -264,9 +264,6 @@ export function memoryStore(): QueueStore {
     remove: async (id) => {
       map.delete(id);
     },
-    clear: async () => {
-      map.clear();
-    },
   };
 }
 
@@ -303,15 +300,13 @@ function idbStore(factory: IDBFactory): QueueStore {
     remove: async (id) => {
       await run("readwrite", (s) => s.delete(id));
     },
-    clear: async () => {
-      await run("readwrite", (s) => s.clear());
-    },
   };
 }
 
 // 저장소가 한 번이라도 실패하면(사생활 보호 모드·인앱 브라우저·용량) 조용히 메모리로 바꾼다.
-// 바꿀 때 옛 저장소의 작업은 지워 본다: 이후의 삭제가 옛 저장소에 닿지 않아, 다시 열 때 이미 끝난 작업을
-// 또 보내지 않게(지우지 못하면 그대로 둔다. 서버가 client_op_id로 한 번만 반영한다)
+// 바꾼 뒤에도 삭제는 옛 저장소에 한 번 더 해 본다: 이 큐가 끝낸 작업만 지워, 다시 열 때 또 보내지 않게 한다.
+// 옛 저장소를 통째로 비우지 않는다(다른 경기·다른 탭의 대기 작업이 있다). 지우지 못하면 그대로 둔다
+// (서버가 client_op_id로 한 번만 반영한다)
 export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryStore()): QueueStore {
   let broken = false;
   const call = async <T>(f: (s: QueueStore) => Promise<T>): Promise<T> => {
@@ -320,11 +315,6 @@ export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryS
         return await f(primary);
       } catch {
         broken = true;
-        try {
-          await primary.clear?.();
-        } catch {
-          // 지우지도 못하면 그대로 둔다
-        }
       }
     }
     return f(fallback);
@@ -332,8 +322,11 @@ export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryS
   return {
     load: (gameId) => call((s) => s.load(gameId)),
     put: (op) => call((s) => s.put(op)),
-    remove: (id) => call((s) => s.remove(id)),
-    clear: () => call((s) => s.clear?.() ?? Promise.resolve()),
+    remove: async (id) => {
+      const wasBroken = broken;
+      await call((s) => s.remove(id));
+      if (wasBroken) await primary.remove(id).catch(() => undefined);
+    },
   };
 }
 
