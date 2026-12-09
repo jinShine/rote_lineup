@@ -39,6 +39,7 @@ function setup(props: Partial<React.ComponentProps<typeof AttendancePicker>> = {
       players={[]}
       attendees={[]}
       drawn={false}
+      serverRev={0}
       {...props}
     />,
   );
@@ -214,5 +215,22 @@ describe("AttendancePicker 붙여넣기", () => {
     await user.click(screen.getByRole("button", { name: "1명 참석자로 추가" }));
     expect(addAttendees).toHaveBeenCalledWith("g1", [], ["용병1"]);
     await waitFor(() => expect(screen.getByText("임시")).toBeInTheDocument());
+  });
+});
+
+describe("AttendancePicker 서버 값 다시 맞추기(Activity로 보존된 화면)", () => {
+  const props = { teamId: "t1", gameId: "g1", format: 5, teamCount: 2, players: [], drawn: false };
+
+  it("serverRev가 바뀌면 서버 참석자로 다시 맞춘다", () => {
+    const { rerender } = render(<AttendancePicker {...props} attendees={temps(2)} serverRev={1} />);
+    expect(summary()).toMatch(/^2명/);
+    rerender(<AttendancePicker {...props} attendees={temps(5)} serverRev={2} />);
+    expect(summary()).toMatch(/^5명/);
+  });
+
+  it("serverRev가 같으면 새 배열이 와도 화면 상태를 덮어쓰지 않는다", () => {
+    const { rerender } = render(<AttendancePicker {...props} attendees={temps(2)} serverRev={1} />);
+    rerender(<AttendancePicker {...props} attendees={temps(5)} serverRev={1} />);
+    expect(summary()).toMatch(/^2명/);
   });
 });

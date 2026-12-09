@@ -13,6 +13,7 @@ import { RedrawConfirmSheet } from "@/components/game/RedrawConfirmSheet";
 import { addAttendees, clearDraw, removeAttendee, renameTemp, type AttendeeRow } from "@/features/games/actions";
 import type { PasteItem, RosterEntry } from "@/lib/names";
 import { NAME_MAX, normalizeName } from "@/lib/validate";
+import { useServerRev } from "@/lib/game/useServerRev";
 
 export type { AttendeeRow };
 
@@ -40,6 +41,8 @@ type Props = {
   quarterCount?: number;
   // 임시 이름 중복 검사용 팀원 이름(보관 포함). 생략하면 players 이름
   playerNames?: string[];
+  // 서버 리비전(games.draft_rev). 바뀌면 참석자 목록을 서버 값으로 다시 맞춘다
+  serverRev: number;
 };
 
 const DUP_MSG = "이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.";
@@ -65,17 +68,14 @@ export function AttendancePicker({
   drawn,
   quarterCount = 0,
   playerNames,
+  serverRev,
 }: Props) {
   const router = useRouter();
   const toast = useToast();
   const [tab, setTab] = useState<"load" | "paste">("load");
   const [rows, setRows] = useState<AttendeeRow[]>(attendees);
-  // 서버에서 새 목록이 오면(router.refresh) 그 값으로 다시 맞춘다
-  const [prevAttendees, setPrevAttendees] = useState(attendees);
-  if (attendees !== prevAttendees) {
-    setPrevAttendees(attendees);
-    setRows(attendees);
-  }
+  // 서버 리비전이 바뀌면(router.refresh로 다른 사람의 변경을 받거나 다른 화면에서 돌아옴) 서버 목록으로 다시 맞춘다
+  useServerRev(serverRev, () => setRows(attendees));
   // 저장 중인 선수 id(같은 행을 연달아 누르지 못하게)
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<AttendeeRow | null>(null);

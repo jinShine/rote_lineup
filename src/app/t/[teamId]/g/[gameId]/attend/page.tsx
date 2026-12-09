@@ -32,7 +32,7 @@ async function Attend({ params }: { params: Params }) {
   const supabase = await createServerSupabase();
   const { data: game } = await supabase
     .from("games")
-    .select("id, starts_at, format, team_count")
+    .select("id, starts_at, format, team_count, draft_rev")
     .eq("id", gameId)
     .eq("team_id", teamId)
     .maybeSingle();
@@ -122,6 +122,7 @@ async function Attend({ params }: { params: Params }) {
         drawn={drawn}
         quarterCount={quarterCount ?? 0}
         playerNames={playerNames}
+        serverRev={game.draft_rev}
       />
     </>
   );

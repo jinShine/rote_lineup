@@ -11,6 +11,7 @@ import { commitDraw } from "@/features/games/actions";
 import { drawTeams, swapAcross } from "@/lib/game/draw";
 import type { TeamCount } from "@/lib/game/formats";
 import type { TeamLabel } from "@/lib/teamColors";
+import { useServerRev } from "@/lib/game/useServerRev";
 
 type Teams = Record<TeamLabel, string[]>;
 
@@ -24,6 +25,8 @@ type Props = {
   // 처음 보여줄 팀. committed면 DB에 확정된 추첨, 아니면 서버가 방금 뽑은(아직 저장 안 한) 추첨
   initial: Teams;
   committed: boolean;
+  // 서버 리비전(games.draft_rev). 바뀌면(참석자·추첨·팀 수 변경) 팀을 서버 값으로 다시 맞춘다
+  serverRev: number;
 };
 
 const LABELS: TeamLabel[] = ["A", "B", "C"];
@@ -52,7 +55,7 @@ function failMessage(reason: string): string {
 
 type Pending = { kind: "redraw" } | { kind: "select"; id: string };
 
-export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, attendees, initial, committed }: Props) {
+export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, attendees, initial, committed, serverRev }: Props) {
   const router = useRouter();
   const toast = useToast();
   const reduced = useSyncExternalStore(subscribeReduced, getReduced, () => false);
@@ -66,6 +69,14 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
   const [unlocked, setUnlocked] = useState(!committed);
   const [pending, setPending] = useState<Pending | null>(null);
   const [saving, setSaving] = useState(false);
+  useServerRev(serverRev, () => {
+    setTeams(initial);
+    setSelected(null);
+    setAnimate(!committed);
+    setUnlocked(!committed);
+    setPending(null);
+    setSaving(false);
+  });
 
   const labels = LABELS.slice(0, teamCount);
   const nameOf = new Map(attendees.map((a) => [a.id, a.name]));

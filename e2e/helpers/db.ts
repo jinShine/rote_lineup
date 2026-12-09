@@ -222,3 +222,15 @@ export async function updatePlacement(
   const { error } = await db.from("placements").update(patch).eq("match_id", m.id).eq("attendee_id", a.id);
   if (error) throw error;
 }
+
+// 테스트 전용: 게시(Task 11) 전이므로 지금 초안을 게시한 것처럼 만든다(published_rev = draft_rev)
+export async function markPublished(gameId: string) {
+  const db = admin();
+  const { data: g, error } = await db.from("games").select("draft_rev").eq("id", gameId).single();
+  if (error) throw error;
+  const { error: ue } = await db
+    .from("games")
+    .update({ published_rev: g.draft_rev, published_at: new Date().toISOString(), status: "published" })
+    .eq("id", gameId);
+  if (ue) throw ue;
+}

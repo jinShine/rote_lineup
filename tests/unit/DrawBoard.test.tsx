@@ -40,6 +40,7 @@ function setup(props: Partial<React.ComponentProps<typeof DrawBoard>> = {}) {
       attendees={people}
       initial={twoTeams}
       committed={false}
+      serverRev={0}
       {...props}
     />,
   );
@@ -194,5 +195,32 @@ describe("DrawBoard 라인업 짜기", () => {
     await user.click(screen.getByRole("button", { name: "라인업 짜기" }));
     await waitFor(() => expect(commitDraw).toHaveBeenCalled());
     expect(push).not.toHaveBeenCalled();
+  });
+});
+
+describe("DrawBoard 서버 값 다시 맞추기(Activity로 보존된 화면)", () => {
+  const other: Record<TeamLabel, string[]> = { A: ["p3", "p4", "p5"], B: ["p0", "p1", "p2"], C: [] };
+  const props = {
+    teamId: "t1",
+    gameId: "g1",
+    teamCount: 2 as const,
+    format: 5,
+    quarterCount: 6,
+    attendees: people,
+  };
+
+  it("serverRev가 바뀌면 서버가 준 팀으로 다시 맞춘다", () => {
+    mockReducedMotion(true);
+    const { rerender } = render(<DrawBoard {...props} initial={twoTeams} committed serverRev={1} />);
+    expect(namesIn("A")).toEqual(["김민수", "이준호", "박서진"]);
+    rerender(<DrawBoard {...props} initial={other} committed serverRev={2} />);
+    expect(namesIn("A")).toEqual(["최유리", "정하늘", "강도윤"]);
+  });
+
+  it("serverRev가 같으면 화면에서 뽑은 팀을 유지한다", () => {
+    mockReducedMotion(true);
+    const { rerender } = render(<DrawBoard {...props} initial={twoTeams} committed={false} serverRev={1} />);
+    rerender(<DrawBoard {...props} initial={other} committed={false} serverRev={1} />);
+    expect(namesIn("A")).toEqual(["김민수", "이준호", "박서진"]);
   });
 });

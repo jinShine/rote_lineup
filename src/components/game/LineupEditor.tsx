@@ -15,6 +15,7 @@ import { addMatch, copyPrevious, saveSlots } from "@/features/games/actions";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
 import { periodLabel } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
+import { useServerRev } from "@/lib/game/useServerRev";
 import type { TeamLabel } from "@/lib/teamColors";
 
 type Props = {
@@ -28,6 +29,7 @@ type Props = {
   attendees: { id: string; name: string; label: TeamLabel }[];
   matches: QuarterMatch[];
   slots: Record<string, Slot[]>;
+  // 서버 리비전(games.draft_rev). 바뀌면 쿼터·배치를 서버 값으로 다시 맞춘다
   draftRev: number;
   publishedRev: number;
   everPublished: boolean;
@@ -61,6 +63,13 @@ export function LineupEditor(props: Props) {
   const [save, setSave] = useState<SaveState>("saved");
   const [sheetFor, setSheetFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useServerRev(props.draftRev, () => {
+    setMatches(props.matches);
+    setSlots(props.slots);
+    setCur((c) => Math.min(c, Math.max(0, props.matches.length - 1)));
+    // 카운터는 큰 값을 쓴다(늦게 온 서버 값이 자기 저장보다 작을 수 있다)
+    setDraftRev((r) => Math.max(r, props.draftRev));
+  });
   const inflight = useRef(0);
   const failedOp = useRef<Op | null>(null);
 

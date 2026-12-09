@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
 import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { listAttendeeNames, readGame, readPlacements, seedAttendees, seedPlayers } from "./helpers/db";
+import { listAttendeeNames, markPublished, readGame, readPlacements, seedAttendees, seedPlayers } from "./helpers/db";
 
 // 14명 → 7대7 두 팀, 팀마다 7명(벤치 없음)
 const NAMES = [
@@ -86,4 +86,29 @@ test("추첨 전 팀 수를 3팀으로 바꾸면 세 팀 대진으로 쿼터를 
   expect(game.team_count).toBe(3);
   expect(game.sides).toEqual(["A", "B", "C"]);
   expect(game.pairs).toEqual([["A", "B"], ["B", "C"], ["A", "C"], ["A", "B"], ["B", "C"], ["A", "C"]]);
+});
+
+test("게시된 라인업에서 시간만 바꿔도 돌아온 라인업에 '게시 안 된 변경'이 보인다", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "설정 게시 FC");
+  await seedPlayers(teamId, NAMES);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 7 });
+  await seedAttendees(gameId, teamId, NAMES);
+  await drawGameAs("owner", gameId);
+  await markPublished(gameId);
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  const bar = page.getByRole("region", { name: "게시" });
+  await expect(bar).toContainText("✓ 최신 라인업이 게시됐어요");
+
+  // 2Q를 고른 채로 설정에 다녀온다(라인업 화면은 Activity로 보존된다)
+  await page.getByRole("navigation", { name: "쿼터 목록" }).getByRole("button", { name: /^2Q/ }).click();
+  await page.getByRole("link", { name: "설정" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/settings`);
+  await page.getByRole("button", { name: "쿼터당 늘리기" }).click();
+  await page.getByRole("button", { name: "저장" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup`);
+
+  await expect(bar).toContainText("게시 안 된 변경 1개");
+  await expect(page.getByText("2Q · 20분")).toBeVisible();
 });
