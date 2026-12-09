@@ -202,6 +202,58 @@ describe("SaveQueue 순서·중복·실패", () => {
   });
 });
 
+describe("SaveQueue 빈 큐 비우기", () => {
+  // 화면에 들어올 때마다 빈 큐를 flush한다. 그때 "보내는 중"을 거치면 [게시하기]가 잠깐 비활성이 돼
+  // 그 틈에 누른 게시가 말없이 사라졌다(e2e game-publish가 부하 중에 가끔 실패한 원인)
+  it("보낼 작업이 없으면 flushing을 거치지 않고, 변경 알림은 한 번(보내기를 마쳤다는 신호)만 준다", async () => {
+    const server = fakeServer();
+    const seen: boolean[] = [];
+    const q = new SaveQueue({
+      gameId: "g1",
+      store: memoryStore(),
+      send: server.send,
+      isOnline: () => true,
+      onSettled: () => {},
+      onChange: () => seen.push(q.flushing),
+    });
+    await q.restore();
+    await q.flush();
+    expect(seen).toEqual([false]);
+    expect(server.send).not.toHaveBeenCalled();
+  });
+
+  it("개발 모드처럼 불러오기가 두 번 겹쳐도(앞 불러오기 끝에 flush) 빈 큐면 flushing을 거치지 않는다", async () => {
+    const server = fakeServer();
+    const seen: boolean[] = [];
+    const q = new SaveQueue({
+      gameId: "g1",
+      store: memoryStore(),
+      send: server.send,
+      isOnline: () => true,
+      onSettled: () => {},
+      onChange: () => seen.push(q.flushing),
+    });
+    const first = q.restore();
+    const second = q.restore();
+    await first.then(() => q.flush());
+    await second;
+    expect(seen).not.toContain(true);
+    expect(q.flushing).toBe(false);
+  });
+
+  it("불러오는 중이면 빈 큐라도 불러오기를 기다린 뒤 보낸다", async () => {
+    const server = fakeServer();
+    const store = memoryStore();
+    await store.put({ clientOpId: "old", gameId: "g1", matchId: "m0", slots: [row("a", 10)], version: 0, createdAt: 1, sent: false });
+    const { q } = makeQueue(server, { store });
+    const restoring = q.restore();
+    await q.flush();
+    await restoring;
+    expect(server.calls.map((c) => c.clientOpId)).toEqual(["old"]);
+    expect(q.size).toBe(0);
+  });
+});
+
 describe("SaveQueue 탭 둘·복원 순서·실패 수 (fix round 1)", () => {
   it("합칠 때마다 client_op_id를 새로 받는다(다른 탭이 옛 id로 보낸 뒤 합친 변경이 '이미 반영'으로 버려지지 않는다)", async () => {
     const store = memoryStore();

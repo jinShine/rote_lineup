@@ -178,6 +178,16 @@ export class SaveQueue {
   // 큐를 비운다. 이미 비우는 중이면 그 작업을 기다린다(새로 들어온 작업도 같은 루프가 보낸다)
   flush(): Promise<void> {
     if (this.running) return this.running;
+    // 보낼 작업이 없으면 "보내는 중"을 거치지 않는다. 화면에 들어올 때마다 빈 큐를 비우는데, 그때마다
+    // 보내는 중으로 바뀌면 [게시하기]가 잠깐 비활성이 돼 그 틈에 누른 게시가 말없이 사라진다.
+    // 변경 알림은 그대로 한 번 준다(다시 연결된 뒤 서버 값을 다시 받는 신호로 쓴다)
+    // 불러오는 중이면 끝난 뒤에 정한다(그동안도 "보내는 중"으로 보이지 않는다)
+    if (this.restoring) return this.restoring.then(() => this.flush());
+    if (this.ops.length === 0) {
+      this.lastFailed = false;
+      this.changed();
+      return Promise.resolve();
+    }
     this.running = this.drain().finally(() => {
       this.running = null;
       this.changed();
