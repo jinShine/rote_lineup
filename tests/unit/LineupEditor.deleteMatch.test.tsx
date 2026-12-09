@@ -68,22 +68,26 @@ beforeEach(() => {
 });
 
 describe("LineupEditor 쿼터 삭제", () => {
-  it("쿼터 줄의 [⋯]는 44px 이상이고 '{라벨} 삭제' 하나를 가진 시트를 연다", async () => {
+  it("경기장 아래 [⧉ 이전 배치 복사] 옆에 [🗑 {라벨} 삭제]가 있고, [⋯] 메뉴는 없다", async () => {
     const user = setup();
+    expect(screen.queryByRole("button", { name: "쿼터 메뉴" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /^2Q/ }));
-    const menu = screen.getByRole("button", { name: "쿼터 메뉴" });
-    expect(menu.className).toMatch(/min-h-11/);
-    expect(menu.className).toMatch(/min-w-11/);
-    await user.click(menu);
-    const sheet = screen.getByRole("dialog");
-    expect(within(sheet).getAllByRole("button").map((b) => b.textContent)).toEqual(["2Q 삭제"]);
+    const del = screen.getByRole("button", { name: "2Q 삭제" });
+    expect(del).toHaveTextContent("🗑");
+    expect(del.className).toMatch(/h-11|min-h-11/);
+    const copy = screen.getByRole("button", { name: /이전 배치 복사/ });
+    // 같은 줄: 같은 부모, 복사가 먼저
+    expect(del.parentElement).toBe(copy.parentElement);
+    expect(copy.compareDocumentPosition(del) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // 누르면 바로 확인 시트
+    await user.click(del);
+    expect(screen.getByRole("dialog", { name: "2Q를 삭제할까요?" })).toBeInTheDocument();
   });
 
   it("확인 시트(제목·본문·[삭제][취소])를 거쳐 지우고, 앞 쿼터를 고르고 알린다", async () => {
     deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
     const user = setup();
     await user.click(screen.getByRole("button", { name: /^2Q/ }));
-    await user.click(screen.getByRole("button", { name: "쿼터 메뉴" }));
     await user.click(screen.getByRole("button", { name: "2Q 삭제" }));
     const confirm = screen.getByRole("dialog", { name: "2Q를 삭제할까요?" });
     expect(within(confirm).getByText("이 쿼터 배치도 함께 지워져요")).toBeInTheDocument();
@@ -102,7 +106,6 @@ describe("LineupEditor 쿼터 삭제", () => {
   it("첫 쿼터를 지우면 같은 자리의 새 1Q를 고른다", async () => {
     deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
     const user = setup();
-    await user.click(screen.getByRole("button", { name: "쿼터 메뉴" }));
     await user.click(screen.getByRole("button", { name: "1Q 삭제" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "삭제" }));
     expect(deleteMatch).toHaveBeenCalledWith("m0");
@@ -112,7 +115,6 @@ describe("LineupEditor 쿼터 삭제", () => {
 
   it("[취소]하면 아무것도 하지 않는다", async () => {
     const user = setup();
-    await user.click(screen.getByRole("button", { name: "쿼터 메뉴" }));
     await user.click(screen.getByRole("button", { name: "1Q 삭제" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "취소" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -120,19 +122,21 @@ describe("LineupEditor 쿼터 삭제", () => {
     expect(chips()).toHaveLength(3);
   });
 
-  it("쿼터가 하나뿐이면 삭제를 막고 이유를 글로 보여준다", async () => {
-    const user = setup({ matches: three.slice(0, 1), slots: slotsFor(three.slice(0, 1)) });
-    await user.click(screen.getByRole("button", { name: "쿼터 메뉴" }));
-    const sheet = screen.getByRole("dialog");
-    expect(within(sheet).getByRole("button", { name: "1Q 삭제" })).toBeDisabled();
-    expect(within(sheet).getByText("쿼터는 1개 이상 있어야 해요")).toBeInTheDocument();
+  it("쿼터가 하나뿐이면 삭제 버튼을 막고 아래에 이유를 글로 보여준다", () => {
+    setup({ matches: three.slice(0, 1), slots: slotsFor(three.slice(0, 1)) });
+    expect(screen.getByRole("button", { name: "1Q 삭제" })).toBeDisabled();
+    expect(screen.getByText("쿼터는 1개 이상 있어야 해요")).toBeInTheDocument();
+  });
+
+  it("쿼터가 둘 이상이면 이유 문구가 없다", () => {
+    setup();
+    expect(screen.queryByText("쿼터는 1개 이상 있어야 해요")).toBeNull();
   });
 
   it("전후반이면 '전반을 삭제할까요?'와 '이 하프 배치도 함께 지워져요'", async () => {
     deleteMatch.mockResolvedValue({ ok: true, data: { draftRev: 4 } });
     const two = three.slice(0, 2);
     const user = setup({ periodMode: "half", matches: two, slots: slotsFor(two) });
-    await user.click(screen.getByRole("button", { name: "경기 메뉴" }));
     await user.click(screen.getByRole("button", { name: "전반 삭제" }));
     const confirm = screen.getByRole("dialog", { name: "전반을 삭제할까요?" });
     expect(within(confirm).getByText("이 하프 배치도 함께 지워져요")).toBeInTheDocument();
@@ -140,10 +144,10 @@ describe("LineupEditor 쿼터 삭제", () => {
     expect(await screen.findByText("전반을 삭제했어요")).toBeInTheDocument();
   });
 
-  it("전후반에서 하나 남으면 '하프는 1개 이상 있어야 해요'", async () => {
+  it("전후반에서 하나 남으면 '하프는 1개 이상 있어야 해요'", () => {
     const one = three.slice(0, 1);
-    const user = setup({ periodMode: "half", matches: one, slots: slotsFor(one) });
-    await user.click(screen.getByRole("button", { name: "경기 메뉴" }));
+    setup({ periodMode: "half", matches: one, slots: slotsFor(one) });
+    expect(screen.getByRole("button", { name: "전반 삭제" })).toBeDisabled();
     expect(screen.getByText("하프는 1개 이상 있어야 해요")).toBeInTheDocument();
   });
 
@@ -153,7 +157,6 @@ describe("LineupEditor 쿼터 삭제", () => {
   ])("서버가 %s를 돌려주면 안내하고 서버 값을 다시 받는다", async (reason, message) => {
     deleteMatch.mockResolvedValue({ ok: false, reason });
     const user = setup();
-    await user.click(screen.getByRole("button", { name: "쿼터 메뉴" }));
     await user.click(screen.getByRole("button", { name: "1Q 삭제" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "삭제" }));
     expect(await screen.findByText(message)).toBeInTheDocument();
@@ -161,7 +164,7 @@ describe("LineupEditor 쿼터 삭제", () => {
     expect(chips()).toHaveLength(3);
   });
 
-  it("화면이 숨겨지면(Activity) 열린 쿼터 메뉴를 닫는다", async () => {
+  it("화면이 숨겨지면(Activity) 열린 삭제 확인 시트를 닫는다", async () => {
     const view = (mode: "visible" | "hidden") => (
       <ToastProvider>
         <Activity mode={mode}>
@@ -170,7 +173,7 @@ describe("LineupEditor 쿼터 삭제", () => {
       </ToastProvider>
     );
     const { rerender } = render(view("visible"));
-    await userEvent.setup().click(screen.getByRole("button", { name: "쿼터 메뉴" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "1Q 삭제" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     rerender(view("hidden"));
     rerender(view("visible"));

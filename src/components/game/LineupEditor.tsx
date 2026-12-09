@@ -77,8 +77,8 @@ export function LineupEditor(props: Props) {
   const [draftRev, setDraftRev] = useState(props.draftRev);
   const [save, setSave] = useState<SaveState>("saved");
   const [sheetFor, setSheetFor] = useState<string | null>(null);
-  // 쿼터 메뉴([⋯]) → 삭제 확인. "menu"면 메뉴 시트, "confirm"이면 확인 시트
-  const [quarterSheet, setQuarterSheet] = useState<"menu" | "confirm" | null>(null);
+  // 경기장 아래 [🗑 {라벨} 삭제] → 삭제 확인 시트
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [publishedRev, setPublishedRev] = useState(props.publishedRev);
   const [everPublished, setEverPublished] = useState(props.everPublished);
@@ -108,14 +108,14 @@ export function LineupEditor(props: Props) {
     setSave((s) => (s === "error" ? "saved" : s));
     // 열려 있던 시트는 옛 배치를 가리킬 수 있다
     setSheetFor(null);
-    setQuarterSheet(null);
+    setDeleteOpen(false);
   });
 
   // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 열려 있던 시트를 닫는다
   useLayoutEffect(
     () => () => {
       setSheetFor(null);
-      setQuarterSheet(null);
+      setDeleteOpen(false);
     },
     [],
   );
@@ -271,7 +271,7 @@ export function LineupEditor(props: Props) {
       // 다른 사람이 먼저 지웠거나 쿼터가 바뀌었다. 서버 값을 다시 받는다
       router.refresh();
     }
-    setQuarterSheet(null);
+    setDeleteOpen(false);
     end();
     setBusy(false);
   };
@@ -330,16 +330,8 @@ export function LineupEditor(props: Props) {
                 <TeamBadge label={match.home} />
                 {match.home}팀
               </span>
-              <span className="flex items-center text-[13px] font-semibold text-sub">
+              <span className="text-[13px] font-semibold text-sub">
                 {period(cur)} · {minutes}분
-                <button
-                  type="button"
-                  aria-label={periodMode === "half" ? "경기 메뉴" : "쿼터 메뉴"}
-                  onClick={() => setQuarterSheet("menu")}
-                  className="-my-2 ml-0.5 flex min-h-11 min-w-11 items-center justify-center rounded-xl text-lg leading-none text-sub"
-                >
-                  <span aria-hidden="true">⋯</span>
-                </button>
               </span>
               <span className="flex items-center gap-1.5">
                 {match.away}팀
@@ -367,9 +359,23 @@ export function LineupEditor(props: Props) {
               onTap={setSheetFor}
             />
 
-            <Button variant="secondary" size="sm" className="mt-2.5 w-full" disabled={busy} onClick={onCopy}>
-              ⧉ 이전 배치 복사
-            </Button>
+            {/* 이 쿼터 작업: 복사(3) · 삭제(2). 삭제 경고는 색이 아니라 🗑 아이콘과 글자로 알린다 */}
+            <div className="mt-2.5 flex gap-2">
+              <Button variant="secondary" size="sm" className="flex-[3]" disabled={busy} onClick={onCopy}>
+                ⧉ 이전 배치 복사
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="flex-[2]"
+                disabled={busy || matches.length <= 1}
+                onClick={() => setDeleteOpen(true)}
+              >
+                <span aria-hidden="true">🗑</span>
+                {period(cur)} 삭제
+              </Button>
+            </div>
+            {matches.length <= 1 && <p className="mt-1.5 text-center text-xs text-sub">{LAST_MATCH}</p>}
           </>
         )}
       </div>
@@ -383,28 +389,14 @@ export function LineupEditor(props: Props) {
         onShare={() => router.push(shareHref)}
       />
 
-      <Sheet open={quarterSheet === "menu" && !!match} onClose={() => setQuarterSheet(null)} title={match ? period(cur) : ""}>
-        <div className="mt-2">
-          <Button
-            variant="secondary"
-            className="text-danger"
-            disabled={matches.length <= 1 || busy}
-            onClick={() => setQuarterSheet("confirm")}
-          >
-            {match ? `${period(cur)} 삭제` : ""}
-          </Button>
-          {matches.length <= 1 && <p className="mt-2 text-center text-[13px] text-sub">{LAST_MATCH}</p>}
-        </div>
-      </Sheet>
-
       <Sheet
-        open={quarterSheet === "confirm" && !!match}
-        onClose={() => setQuarterSheet(null)}
+        open={deleteOpen && !!match}
+        onClose={() => setDeleteOpen(false)}
         title={match ? `${withObject(period(cur))} 삭제할까요?` : ""}
       >
         <p className="mb-4 break-keep text-[14px] text-sub">이 {unit} 배치도 함께 지워져요</p>
         <div className="flex gap-2">
-          <Button variant="secondary" className="w-2/5! shrink-0" onClick={() => setQuarterSheet(null)}>
+          <Button variant="secondary" className="w-2/5! shrink-0" onClick={() => setDeleteOpen(false)}>
             취소
           </Button>
           <Button variant="primary" className="bg-danger! text-bg!" disabled={busy} onClick={onDelete}>

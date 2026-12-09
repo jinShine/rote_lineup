@@ -184,7 +184,7 @@ test("2Q에서 이전 배치 복사, 1Q에는 복사할 배치가 없다", async
   await expect(pitchToken(page, mover.name)).toContainText("FW");
 });
 
-test("쿼터 삭제: [⋯] → 3Q 삭제 → 확인하면 쿼터가 당겨지고, 게시본은 다시 게시할 때까지 그대로다", async ({ page, browser }) => {
+test("쿼터 삭제: 경기장 아래 [🗑 3Q 삭제] → 확인하면 쿼터가 당겨지고, 게시본은 다시 게시할 때까지 그대로다", async ({ page, browser }) => {
   const { gameId, href } = await setupLineup("쿼터 삭제 FC");
   await loginAs(page, "owner");
   await page.goto(href);
@@ -199,11 +199,16 @@ test("쿼터 삭제: [⋯] → 3Q 삭제 → 확인하면 쿼터가 당겨지고
   expect(n).toBe(6);
 
   await quarterChips(page).nth(2).click();
-  const menuBtn = page.getByRole("button", { name: "쿼터 메뉴" });
-  expect((await menuBtn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-  expect((await menuBtn.boundingBox())!.width).toBeGreaterThanOrEqual(44);
-  await menuBtn.click();
-  await page.getByRole("button", { name: "3Q 삭제" }).click();
+  // 경기장 아래 [⧉ 이전 배치 복사] 옆의 [🗑 3Q 삭제]
+  const delBtn = page.getByRole("button", { name: "3Q 삭제" });
+  const copyBtn = page.getByRole("button", { name: /이전 배치 복사/ });
+  const db = (await delBtn.boundingBox())!;
+  const cb = (await copyBtn.boundingBox())!;
+  expect(db.height).toBeGreaterThanOrEqual(44);
+  expect(Math.abs(db.y - cb.y)).toBeLessThan(1);
+  expect(cb.width).toBeGreaterThan(db.width);
+  await expect(page.getByRole("button", { name: "쿼터 메뉴" })).toHaveCount(0);
+  await delBtn.click();
   const confirm = page.getByRole("dialog", { name: "3Q를 삭제할까요?" });
   await expect(confirm.getByText("이 쿼터 배치도 함께 지워져요")).toBeVisible();
   await confirm.getByRole("button", { name: "삭제" }).click();
