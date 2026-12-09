@@ -103,7 +103,8 @@ describe("AttendancePicker 추첨 뒤 하단 버튼", () => {
 
   it("추첨 뒤 제외로 인원이 줄어도 결과 보기는 막지 않는다", () => {
     setup({ drawn: true, teamCount: 2, attendees: temps(3) });
-    expect(screen.getByRole("link", { name: "추첨 결과 보기 →" })).toBeInTheDocument();
+    // 추첨 화면은 인원이 부족해도 확정된 팀을 보여준다(참석자 화면으로 되돌아가는 고리가 없다)
+    expect(screen.getByRole("link", { name: "추첨 결과 보기 →" })).toHaveAttribute("href", "/t/t1/g/g1/draw");
   });
 });
 

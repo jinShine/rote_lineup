@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
 import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { seedAttendees, seedPlayers } from "./helpers/db";
+import { excludeAttendees, seedAttendees, seedPlayers } from "./helpers/db";
 
 const FOUR = ["김민수", "이준호", "박서진", "최유리"];
 
@@ -61,4 +61,33 @@ test("추첨된 경기의 참석자 화면 하단 버튼은 [추첨 결과 보�
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw`);
   await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
   await expect(page.getByRole("button", { name: "↻ 다시 추첨" })).toBeVisible();
+});
+
+test("추첨 뒤 제외로 참석자가 최소 인원보다 적어져도 추첨 화면은 확정된 팀을 보여주고 [라인업 짜기]로 갈 수 있다", async ({ page }) => {
+  const { teamId, gameId } = await setup("제외 뒤 결과 FC");
+  await drawGameAs("owner", gameId);
+  // 2팀 4명 중 1명 제외 → 3명(최소 4명보다 적다)
+  await excludeAttendees(gameId, ["최유리"]);
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/attend`);
+
+  await page.getByRole("link", { name: "추첨 결과 보기 →" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw`);
+  // 참석자 화면으로 되돌려 보내는 안내가 아니라 확정된 팀
+  await expect(page.getByText("2팀으로 나누려면 참석자가 4명 이상 필요해요", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "B팀" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "최유리" })).toHaveCount(0);
+  // 다시 추첨은 막고 이유를 글로 알린다
+  await expect(page.getByRole("button", { name: "↻ 다시 추첨" })).toBeDisabled();
+  await expect(page.getByText("참석자가 4명 이상이어야 다시 추첨할 수 있어요")).toBeVisible();
+  // 라인업으로는 간다
+  await page.getByRole("button", { name: "라인업 짜기" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup?from=draw`);
+
+  // 설정의 [🎲 팀 다시 추첨]도 같은 화면으로 간다(참석자 화면으로 되돌아가는 고리가 없다)
+  await page.goto(`/t/${teamId}/g/${gameId}/settings`);
+  await page.getByRole("link", { name: "🎲 팀 다시 추첨" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw?from=settings`);
+  await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
 });

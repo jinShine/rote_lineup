@@ -64,8 +64,12 @@ async function Draw({ params, searchParams }: { params: Params; searchParams: Se
   const backHref = fromSettings ? `/t/${teamId}/g/${gameId}/settings` : attendHref;
   const header = <Header title="팀 추첨" backHref={backHref} right={formatGameDateShort(game.starts_at)} />;
 
-  // 참석자가 팀 수 × 2명보다 적으면 추첨하지 않는다
-  if (attendees.length < teamCount * 2) {
+  // 읽은 행은 이미 제외된 참석자를 뺐다
+  const committed = isDrawn(rows.map((a) => ({ side_id: a.side_id, excluded_at: null })));
+  const minAttendees = teamCount * 2;
+  // 추첨 전이고 참석자가 팀 수 × 2명보다 적으면 추첨하지 않는다.
+  // 확정된 추첨은 그 뒤 제외로 인원이 줄어도 팀을 그대로 보여준다(참석자 화면 ↔ 추첨 화면 고리를 만들지 않는다)
+  if (!committed && attendees.length < minAttendees) {
     return (
       <>
         {header}
@@ -86,8 +90,6 @@ async function Draw({ params, searchParams }: { params: Params; searchParams: Se
 
   // 추첨 전에만: 묶음 때문에 팀을 고르게 나눌 수 없으면 추첨하지 않는다(참석자 화면과 같은 판정).
   // 확정된 추첨은 묶음을 풀 수 없으므로 판정하지 않고 그대로 보여준다
-  // 읽은 행은 이미 제외된 참석자를 뺐다
-  const committed = isDrawn(rows.map((a) => ({ side_id: a.side_id, excluded_at: null })));
   if (!committed && !checkBundles(attendees, teamCount).ok) {
     return (
       <>
@@ -141,6 +143,7 @@ async function Draw({ params, searchParams }: { params: Params; searchParams: Se
         initial={initial}
         committed={committed}
         serverRev={game.draft_rev}
+        redrawBlock={committed && attendees.length < minAttendees ? `참석자가 ${minAttendees}명 이상이어야 다시 추첨할 수 있어요` : null}
       />
     </>
   );

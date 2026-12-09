@@ -30,6 +30,8 @@ type Props = {
   committed: boolean;
   // 서버 리비전(games.draft_rev). 바뀌면(참석자·추첨·팀 수 변경) 팀을 서버 값으로 다시 맞춘다
   serverRev: number;
+  // 다시 추첨·이름 교환을 막는 이유(확정된 추첨 뒤 제외로 참석자가 최소 인원보다 적어졌을 때). 없으면 null
+  redrawBlock?: string | null;
 };
 
 const LABELS: TeamLabel[] = ["A", "B", "C"];
@@ -56,7 +58,18 @@ function failMessage(reason: string): string {
 
 type Pending = { kind: "redraw" } | { kind: "select"; id: string };
 
-export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, attendees, initial, committed, serverRev }: Props) {
+export function DrawBoard({
+  teamId,
+  gameId,
+  teamCount,
+  format,
+  quarterCount,
+  attendees,
+  initial,
+  committed,
+  serverRev,
+  redrawBlock = null,
+}: Props) {
   const router = useRouter();
   const toast = useToast();
   const reduced = useSyncExternalStore(subscribeReduced, getReduced, () => false);
@@ -95,6 +108,8 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
   };
 
   const tapName = (id: string) => {
+    // 인원이 부족하면 팀을 바꿔 저장할 수 없다(서버가 not_enough로 거부한다)
+    if (redrawBlock) return;
     if (!unlocked) return setPending({ kind: "select", id });
     if (selected === null) return setSelected(id);
     if (selected === id) return setSelected(null);
@@ -139,7 +154,14 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
       <div className="flex-1 px-[18px] pb-36">
         <Ladder key={drawKey} labels={labels} animate={showAnim} seed={drawKey} />
 
-        <p className="mb-2 break-keep text-center text-[13px] text-sub">이름을 눌러 다른 팀 선수와 바꿀 수 있어요</p>
+        {redrawBlock ? (
+          <p className="mb-2 flex justify-center gap-1.5 break-keep text-center text-[13px] font-bold text-warn">
+            <span aria-hidden="true">⚠</span>
+            <span>{redrawBlock}</span>
+          </p>
+        ) : (
+          <p className="mb-2 break-keep text-center text-[13px] text-sub">이름을 눌러 다른 팀 선수와 바꿀 수 있어요</p>
+        )}
         <div className="grid gap-2.5">
           {labels.map((label, ti) => {
             const ids = teams[label];
@@ -196,11 +218,11 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
           })}
         </div>
 
-        <p className="mt-3 text-center text-[13px] text-sub">이름 두 개를 차례로 누르면 서로 바꿀 수 있어요</p>
+        {!redrawBlock && <p className="mt-3 text-center text-[13px] text-sub">이름 두 개를 차례로 누르면 서로 바꿀 수 있어요</p>}
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto flex w-full max-w-[430px] gap-2 bg-[linear-gradient(to_bottom,transparent,var(--color-bg)_22px)] px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-6">
-        <Button variant="secondary" className="w-2/5! shrink-0" disabled={saving} onClick={onRedraw}>
+        <Button variant="secondary" className="w-2/5! shrink-0" disabled={saving || !!redrawBlock} onClick={onRedraw}>
           ↻ 다시 추첨
         </Button>
         <Button variant="primary" disabled={saving} onClick={goLineup}>

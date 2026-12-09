@@ -270,3 +270,23 @@ describe("DrawBoard 묶음", () => {
     expect(push).not.toHaveBeenCalled();
   });
 });
+
+describe("DrawBoard 인원 부족(추첨 뒤 제외)", () => {
+  it("redrawBlock이 있으면 [다시 추첨]은 비활성 + 이유 글, 이름 교환도 하지 않고 [라인업 짜기]는 저장 없이 이동한다", async () => {
+    const user = setup({
+      committed: true,
+      attendees: people.slice(0, 3),
+      initial: { A: ["p0", "p1"], B: ["p2"], C: [] },
+      redrawBlock: "참석자가 4명 이상이어야 다시 추첨할 수 있어요",
+    });
+    expect(screen.getByRole("button", { name: "↻ 다시 추첨" })).toBeDisabled();
+    expect(screen.getByText("참석자가 4명 이상이어야 다시 추첨할 수 있어요")).toBeInTheDocument();
+    await user.click(nameButton("김민수"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(nameButton("김민수")).toHaveAttribute("aria-pressed", "false");
+    await user.click(screen.getByRole("button", { name: "라인업 짜기" }));
+    expect(commitDraw).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g1/lineup?from=draw");
+  });
+});
+
