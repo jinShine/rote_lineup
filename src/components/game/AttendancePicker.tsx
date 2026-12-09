@@ -51,6 +51,8 @@ type Props = {
   teamCount: number;
   players: AttendPlayer[];
   attendees: AttendeeRow[];
+  // 추첨 뒤 제외한 참석자(읽기 전용 목록에 "제외됨"으로만 보인다. 인원에 세지 않는다)
+  excluded?: AttendeeRow[];
   // 추첨이 끝났으면 읽기 전용
   drawn: boolean;
   // 추첨 되돌리기 확인 문구에 쓰는 쿼터 수
@@ -93,6 +95,7 @@ export function AttendancePicker({
   teamCount,
   players,
   attendees,
+  excluded = [],
   drawn,
   quarterCount = 0,
   playerNames,
@@ -445,6 +448,25 @@ export function AttendancePicker({
                       </span>
                       {p && <span className="block text-xs text-sub">{p.mainPos ?? "포지션 미정"}</span>}
                     </span>
+                  </li>
+                );
+              })}
+              {/* 추첨 뒤 제외한 사람: 흐리게 + "제외됨" 글자(색만으로 구분하지 않는다) */}
+              {excluded.map((r) => {
+                const p = r.playerId ? players.find((x) => x.id === r.playerId) : undefined;
+                return (
+                  <li key={r.id} className="flex min-h-14 items-center gap-3 px-1 py-2.5">
+                    <span className="opacity-50">
+                      <Avatar src={p?.photoUrl} alt={p?.photoUrl ? `${r.name} 사진` : ""} />
+                    </span>
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
+                      <span className="truncate text-sub line-through decoration-1">{r.name}</span>
+                      {r.tempName !== null && <Chip>게스트</Chip>}
+                    </span>
+                    <Chip>
+                      <span aria-hidden="true">⊘</span>
+                      제외됨
+                    </Chip>
                   </li>
                 );
               })}

@@ -33,6 +33,12 @@ describe("reasonCopy", () => {
     expect(reasonCopy("invalid_order")).toBe("쿼터가 바뀌었어요. 다시 확인해주세요");
   });
 
+  it("explains exclusion failures", () => {
+    expect(reasonCopy("not_drawn")).toBe("팀 추첨을 먼저 해주세요");
+    expect(reasonCopy("invalid_fill")).toBe("배치가 바뀌었어요. 다시 골라주세요");
+    expect(reasonCopy("already_excluded")).toBe("이미 제외된 선수예요");
+  });
+
   it("interpolates the name length", () => {
     expect(reasonCopy("invalid_name", { max: 12 })).toBe("이름은 1~12자로 적어주세요.");
   });

@@ -51,9 +51,8 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
       .order("display_name"),
     supabase
       .from("attendees")
-      .select("id, player_id, temp_name, name_snapshot, side_id, bundle_no")
+      .select("id, player_id, temp_name, name_snapshot, side_id, bundle_no, excluded_at")
       .eq("game_id", gameId)
-      .is("excluded_at", null)
       .order("created_at"),
     // 직전 경기: 이 경기보다 먼저 시작한 같은 모임의 가장 최근 경기
     supabase
@@ -76,15 +75,18 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
     for (const a of data ?? []) if (a.player_id) lastIds.add(a.player_id);
   }
 
-  const attendees: AttendeeRow[] = (attendeeRows ?? []).map((a) => ({
+  const toRow = (a: NonNullable<typeof attendeeRows>[number]): AttendeeRow => ({
     id: a.id,
     playerId: a.player_id,
     tempName: a.temp_name,
     name: a.name_snapshot,
     bundle: a.bundle_no ?? null,
-  }));
-  const attending = new Set(attendees.map((a) => a.playerId).filter(Boolean));
-  const drawn = isDrawn((attendeeRows ?? []).map((a) => ({ side_id: a.side_id, excluded_at: null })));
+  });
+  // 추첨 뒤 제외한 참석자는 따로 보여준다("제외됨")
+  const attendees = (attendeeRows ?? []).filter((a) => a.excluded_at === null).map(toRow);
+  const excluded = (attendeeRows ?? []).filter((a) => a.excluded_at !== null).map(toRow);
+  const attending = new Set([...attendees, ...excluded].map((a) => a.playerId).filter(Boolean));
+  const drawn = isDrawn(attendeeRows ?? []);
 
   // 화면에 보일 선수만 사진 서명 URL을 만든다(private 버킷)
   const visible = (playerRows ?? []).filter((p) => p.archived_at === null || attending.has(p.id));
@@ -126,6 +128,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
         teamCount={game.team_count}
         players={players}
         attendees={attendees}
+        excluded={drawn ? excluded : []}
         drawn={drawn}
         quarterCount={quarterCount ?? 0}
         playerNames={playerNames}

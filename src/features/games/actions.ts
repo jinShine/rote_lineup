@@ -429,6 +429,33 @@ export async function reorderMatches(gameId: string, matchIds: string[]): Promis
   return { ok: true, data: { draftRev: g?.draft_rev ?? 0 } };
 }
 
+// 추첨 뒤 선수 제외(스펙 §9.2). fills: 제외자가 필드였던 쿼터마다 채울 같은 팀 벤치 선수(null이면 비워둔다).
+// 제외자의 배치는 모든 쿼터에서 지워지고 기록(팀·순서·묶음)은 남는다. 새 draft_rev를 돌려준다
+export async function excludeAttendee(
+  attendeeId: string,
+  fills: { matchId: string; attendeeId: string | null }[],
+): Promise<ActionResult<{ draftRev: number }>> {
+  if (!UUID_RE.test(attendeeId) || !Array.isArray(fills) || fills.length > MATCHES_MAX) return { ok: false, reason: "invalid_input" };
+  const valid = fills.every(
+    (f) =>
+      !!f &&
+      typeof f === "object" &&
+      typeof f.matchId === "string" &&
+      UUID_RE.test(f.matchId) &&
+      (f.attendeeId === null || (typeof f.attendeeId === "string" && UUID_RE.test(f.attendeeId))),
+  );
+  if (!valid) return { ok: false, reason: "invalid_fill" };
+  const supabase = await createServerSupabase();
+  const { data: a } = await supabase.from("attendees").select("game_id").eq("id", attendeeId).maybeSingle();
+  const { error } = await supabase.rpc("exclude_attendee", {
+    p_attendee: attendeeId,
+    p_fills: fills.map((f) => ({ match_id: f.matchId, attendee_id: f.attendeeId })),
+  });
+  if (error) return { ok: false, reason: rpcReason(error) };
+  const { data: g } = a ? await supabase.from("games").select("draft_rev").eq("id", a.game_id).maybeSingle() : { data: null };
+  return { ok: true, data: { draftRev: g?.draft_rev ?? 0 } };
+}
+
 // 각 팀이 이 쿼터 전에 마지막으로 뛴 쿼터의 배치를 복사한다. 두 팀 다 이전 쿼터가 없으면 nothing_to_copy
 export async function copyPrevious(matchId: string): Promise<ActionResult<{ slots: Slot[]; draftRev: number }>> {
   const fail = (reason: string): ActionResult<{ slots: Slot[]; draftRev: number }> => ({ ok: false, reason });
@@ -463,11 +490,20 @@ export async function copyPrevious(matchId: string): Promise<ActionResult<{ slot
     .select("match_id, side_id, attendee_id, role, position_label, x, d")
     .in("match_id", ids);
   if (pe || !rows) return fail("unknown");
+  // 제외된 참석자의 행은 빼고 다룬다(save_slots는 제외자를 받지 않는다)
+  const { data: gone, error: xe } = await supabase
+    .from("attendees")
+    .select("id")
+    .eq("game_id", cur.game_id)
+    .not("excluded_at", "is", null);
+  if (xe || !gone) return fail("unknown");
+  const excluded = new Set(gone.map((g) => g.id));
+  const live = rows.filter((r) => !excluded.has(r.attendee_id));
 
-  const current = rows.filter((r) => r.match_id === matchId);
+  const current = live.filter((r) => r.match_id === matchId);
   const changed: Slot[] = [];
   for (const [side, prevId] of prevOf) {
-    const from = rows.filter((r) => r.match_id === prevId && r.side_id === side).map(toSlot);
+    const from = live.filter((r) => r.match_id === prevId && r.side_id === side).map(toSlot);
     const to = current.filter((r) => r.side_id === side).map(toSlot);
     const copied = copySlots(from, to);
     if (copied) changed.push(...copied);

@@ -9,6 +9,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
 import { Pitch, type PitchToken } from "@/components/game/Pitch";
+import { ExcludeSheet } from "@/components/game/ExcludeSheet";
 import { MatchOrderSheet } from "@/components/game/MatchOrderSheet";
 import { PlayerActionSheet, type SheetPlayer } from "@/components/game/PlayerActionSheet";
 import { PublishBar } from "@/components/game/PublishBar";
@@ -16,7 +17,8 @@ import { QuarterBar, type QuarterMatch } from "@/components/game/QuarterBar";
 import { SaveBadge, type SaveState } from "@/components/game/SaveBadge";
 import { SettingsLink } from "@/components/game/SettingsLink";
 import { TeamViewToggle } from "@/components/game/TeamViewToggle";
-import { addMatch, copyPrevious, deleteMatch, publishGame, reorderMatches, saveSlots } from "@/features/games/actions";
+import { addMatch, copyPrevious, deleteMatch, excludeAttendee, publishGame, reorderMatches, saveSlots } from "@/features/games/actions";
+import { applyExclusion, excludeRows, type ExcludeFill } from "@/lib/game/exclude";
 import { isBigFormat, type PeriodMode, type Sport } from "@/lib/game/formats";
 import { dismissLineupHint, useLineupHintDismissed } from "@/lib/game/lineupHint";
 import { periodLabel, withObject } from "@/lib/game/periods";
@@ -51,6 +53,8 @@ type Op = { matchId: string; rows: Slot[] };
 // 다시 보내도 성공할 수 없는 실패(다른 사람이 다시 추첨해 선수·쿼터가 바뀐 경우 등).
 // [다시 시도] 대신 서버 값을 다시 받는다
 const STALE_REASONS = new Set(["invalid_slot", "not_found"]);
+// 제외가 실패한 이유가 화면과 서버가 어긋난 탓이면(다른 사람이 먼저 제외·배치 변경·추첨 되돌리기) 서버 값을 다시 받는다
+const EXCLUDE_STALE = new Set(["invalid_fill", "already_excluded", "not_drawn", "not_found"]);
 
 const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
 const PUBLISH_FAILED = "게시하지 못했어요. 잠시 후 다시 시도해주세요.";
@@ -67,10 +71,12 @@ function merge(list: Slot[], rows: Slot[]): Slot[] {
 }
 
 export function LineupEditor(props: Props) {
-  const { gameId, sport, periodMode, format, minutes, attendees, backHref, settingsHref, shareHref } = props;
+  const { gameId, sport, periodMode, format, minutes, backHref, settingsHref, shareHref } = props;
   const toast = useToast();
   const router = useRouter();
 
+  // 제외하면 그 선수를 바로 뺀다(서버 리비전이 바뀌면 서버 값으로 다시 맞춘다)
+  const [attendees, setAttendees] = useState(props.attendees);
   const [matches, setMatches] = useState(props.matches);
   const [slots, setSlots] = useState(props.slots);
   const [cur, setCur] = useState(0);
@@ -83,6 +89,8 @@ export function LineupEditor(props: Props) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   // 경기장 아래 [⇅ 순서] → "대진 순서 바꾸기" 시트
   const [orderOpen, setOrderOpen] = useState(false);
+  // 선수 메뉴 [⊘ 이번 경기에서 제외] → 제외 확인 시트(제외할 참석자 id)
+  const [excludeFor, setExcludeFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [publishedRev, setPublishedRev] = useState(props.publishedRev);
   const [everPublished, setEverPublished] = useState(props.everPublished);
@@ -101,6 +109,7 @@ export function LineupEditor(props: Props) {
   const failedOp = useRef<Op | null>(null);
   const hintDismissed = useLineupHintDismissed();
   useServerRev(props.draftRev, () => {
+    setAttendees(props.attendees);
     setMatches(props.matches);
     setSlots(props.slots);
     setCur((c) => Math.min(c, Math.max(0, props.matches.length - 1)));
@@ -114,6 +123,7 @@ export function LineupEditor(props: Props) {
     setSheetFor(null);
     setDeleteOpen(false);
     setOrderOpen(false);
+    setExcludeFor(null);
   });
 
   // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 열려 있던 시트를 닫는다
@@ -122,6 +132,7 @@ export function LineupEditor(props: Props) {
       setSheetFor(null);
       setDeleteOpen(false);
       setOrderOpen(false);
+      setExcludeFor(null);
     },
     [],
   );
@@ -314,6 +325,28 @@ export function LineupEditor(props: Props) {
     return message;
   };
 
+  // 추첨 뒤 선수 제외. 성공하면 모든 쿼터에서 그 선수를 빼고 고른 벤치 선수를 빈자리로 올린다(고른 쿼터는 그대로)
+  const excludeInfo = excludeFor ? info.get(excludeFor) : undefined;
+  const onExclude = async (fills: ExcludeFill[]) => {
+    if (!excludeInfo || busy) return;
+    const { id, name } = excludeInfo;
+    setBusy(true);
+    begin();
+    const res = await excludeAttendee(id, fills);
+    if (res.ok) {
+      setSlots((prev) => applyExclusion(prev, id, fills));
+      setAttendees((prev) => prev.filter((a) => a.id !== id));
+      bumpRev(res.data.draftRev);
+      toast(`${name}님을 제외했어요`);
+    } else {
+      toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
+      if (EXCLUDE_STALE.has(res.reason)) router.refresh();
+    }
+    setExcludeFor(null);
+    end();
+    setBusy(false);
+  };
+
   const onPublish = async () => {
     // 저장 중이거나 실패한 편집이 있으면 게시하지 않는다(게시본이 화면과 달라진다)
     if (publishing || save !== "saved") return;
@@ -494,7 +527,22 @@ export function LineupEditor(props: Props) {
         onClose={() => setSheetFor(null)}
         onSwap={onSwap}
         onPos={onPos}
+        onExclude={() => {
+          setExcludeFor(sheetFor);
+          setSheetFor(null);
+        }}
       />
+
+      {excludeInfo && (
+        <ExcludeSheet
+          key={excludeInfo.id}
+          name={excludeInfo.name}
+          rows={excludeRows(excludeInfo.id, attendees, matches, slots, (i) => period(i))}
+          busy={busy || save === "saving"}
+          onClose={() => setExcludeFor(null)}
+          onSubmit={(fills) => void onExclude(fills)}
+        />
+      )}
     </>
   );
 }

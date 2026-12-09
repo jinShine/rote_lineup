@@ -351,3 +351,135 @@ $$;
 
 revoke execute on function public.reorder_matches(uuid, uuid[]) from public, anon;
 grant execute on function public.reorder_matches(uuid, uuid[]) to authenticated;
+
+-- ───────────────────────── RPC: exclude_attendee (§9.2) ─────────────────────────
+-- 추첨 뒤 선수 제외(현장에서 다치거나 먼저 간 사람). 추첨 전에는 [빼기](remove_attendee)를 쓴다: not_drawn.
+--   * excluded_at만 채우고 side_id·side_order·bundle_no는 기록용으로 남긴다. 제외자의 배치는 모든 쿼터에서 지운다.
+--   * p_fills = [{match_id, attendee_id | null}]: 제외자가 필드였던 쿼터의 빈자리(pos, x, d)를
+--     같은 팀·그 쿼터 벤치 선수로 채운다. attendee_id가 null이면 비워둔다. p_fills가 null이면 채우지 않는다.
+--   * 이 경기 쿼터가 아니거나, 제외자가 그 쿼터 필드가 아니었거나, 같은 쿼터가 두 번이거나,
+--     채울 사람이 같은 팀·그 쿼터 벤치(제외되지 않은)가 아니면 invalid_fill.
+--   * 경기는 참석자 행에서 찾는다(클라이언트가 보낸 경기 id를 믿지 않는다).
+-- 오류: not_authenticated, not_found, not_member, already_excluded, not_drawn, invalid_fill
+create function public.exclude_attendee(p_attendee uuid, p_fills jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_game     uuid;
+  v_side     uuid;
+  v_excluded timestamptz;
+  v_entry    jsonb;
+  v_mid      uuid;
+  v_aid      uuid;
+  v_mids     uuid[] := '{}';
+  v_aids     uuid[] := '{}';
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+  select a.game_id into v_game from public.attendees a where a.id = p_attendee;
+  if v_game is null then
+    raise exception 'not_found';
+  end if;
+  perform public.lock_game_for_member(v_game);
+
+  -- 잠금 뒤 다시 읽는다(그 사이 다른 사람이 제외했거나 추첨을 바꿨을 수 있다)
+  select a.side_id, a.excluded_at into v_side, v_excluded from public.attendees a where a.id = p_attendee;
+  if v_excluded is not null then
+    raise exception 'already_excluded';
+  end if;
+  if v_side is null or not public.is_game_drawn(v_game) then
+    raise exception 'not_drawn';
+  end if;
+
+  -- ── fills 검사(쓰기는 모든 검사 뒤에) ──
+  if p_fills is not null and jsonb_typeof(p_fills) <> 'null' then
+    if jsonb_typeof(p_fills) <> 'array' then
+      raise exception 'invalid_fill';
+    end if;
+    for v_entry in select e from jsonb_array_elements(p_fills) as e loop
+      if jsonb_typeof(v_entry) <> 'object' then
+        raise exception 'invalid_fill';
+      end if;
+      begin
+        v_mid := (v_entry ->> 'match_id')::uuid;
+        v_aid := (v_entry ->> 'attendee_id')::uuid;
+      exception when invalid_text_representation then
+        raise exception 'invalid_fill';
+      end;
+      -- 없는 쿼터 id, 같은 쿼터 두 번
+      if v_mid is null or v_mid = any (v_mids) then
+        raise exception 'invalid_fill';
+      end if;
+      -- 이 경기 쿼터이고 제외자가 그 쿼터 필드였어야 한다
+      if not exists (
+        select 1 from public.placements p
+          join public.matches m on m.id = p.match_id
+         where p.match_id = v_mid and m.game_id = v_game
+           and p.attendee_id = p_attendee and p.role = 'field'
+      ) then
+        raise exception 'invalid_fill';
+      end if;
+      -- 채울 사람: 이 경기·같은 팀의 제외되지 않은 참석자이고 그 쿼터 벤치
+      if v_aid is not null and not exists (
+        select 1 from public.placements p
+          join public.attendees t on t.id = p.attendee_id
+         where p.match_id = v_mid and p.attendee_id = v_aid and p.role = 'bench'
+           and t.game_id = v_game and t.excluded_at is null and t.side_id = v_side
+      ) then
+        raise exception 'invalid_fill';
+      end if;
+      v_mids := v_mids || v_mid;
+      v_aids := v_aids || v_aid;
+    end loop;
+  end if;
+
+  -- ── 쓰기 ──
+  -- 관련 쿼터(제외자가 있던 쿼터) version + 1
+  update public.matches m
+     set version = m.version + 1
+   where m.game_id = v_game
+     and exists (select 1 from public.placements p where p.match_id = m.id and p.attendee_id = p_attendee);
+
+  -- 벤치 선수를 제외자의 필드 자리로 올린다
+  update public.placements p
+     set role = 'field', position_label = src.position_label, x = src.x, d = src.d
+    from unnest(v_mids, v_aids) as f(mid, aid)
+    join public.placements src on src.match_id = f.mid and src.attendee_id = p_attendee
+   where f.aid is not null and p.match_id = f.mid and p.attendee_id = f.aid;
+
+  delete from public.placements p where p.attendee_id = p_attendee;
+  update public.attendees a set excluded_at = now() where a.id = p_attendee;
+
+  perform public.bump_game(v_game);
+end;
+$$;
+
+revoke execute on function public.exclude_attendee(uuid, jsonb) from public, anon;
+grant execute on function public.exclude_attendee(uuid, jsonb) to authenticated;
+
+-- ───────────────────────── RPC: clear_draw (갱신) ─────────────────────────
+-- 추첨 뒤 제외한 사람도 다시 참석자로 돌려놓는다(제외 취소는 따로 없다: 다시 넣으려면 추첨 되돌리기).
+-- 돌아온 사람은 참석자 화면에서 [빼기]로 뺄 수 있다. 묶음 번호는 그대로다
+create or replace function public.clear_draw(p_game uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.lock_game_for_member(p_game);
+
+  delete from public.placements p
+   using public.matches m
+   where m.id = p.match_id and m.game_id = p_game;
+  update public.attendees t
+     set side_id = null, side_order = null, excluded_at = null
+   where t.game_id = p_game;
+
+  perform public.bump_game(p_game);
+end;
+$$;

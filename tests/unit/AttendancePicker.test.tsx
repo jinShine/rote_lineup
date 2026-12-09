@@ -185,6 +185,19 @@ describe("AttendancePicker 명단 불러오기", () => {
     expect(screen.getByText("게스트")).toBeInTheDocument();
   });
 
+  it("추첨 뒤 제외한 사람은 '제외됨' 글자로 따로 보여주고 인원에 세지 않는다", () => {
+    setup({
+      drawn: true,
+      players: [player("p1", "김민수"), player("p2", "이준호")],
+      attendees: [{ id: "a1", playerId: "p1", tempName: null, name: "김민수" }],
+      excluded: [{ id: "a2", playerId: "p2", tempName: null, name: "이준호" }],
+    });
+    const row = screen.getByText("이준호").closest("li")!;
+    expect(within(row).getByText("제외됨")).toBeInTheDocument();
+    expect(within(screen.getByText("김민수").closest("li")!).queryByText("제외됨")).toBeNull();
+    expect(document.body.textContent).toMatch(/참석 1명/);
+  });
+
   it("[추첨 되돌리고 참석자 바꾸기]는 확인 시트를 띄우고, 취소하면 아무것도 하지 않는다", async () => {
     const user = setup({ drawn: true, quarterCount: 6, attendees: temps(4) });
     await user.click(screen.getByRole("button", { name: "추첨 되돌리고 참석자 바꾸기" }));

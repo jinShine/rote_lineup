@@ -23,6 +23,8 @@ const COPY: Record<string, string | ((ctx: Ctx) => string | undefined)> = {
   too_many_matches: "쿼터는 30개까지 만들 수 있어요",
   not_drawn: "팀 추첨을 먼저 해주세요",
   invalid_order: "쿼터가 바뀌었어요. 다시 확인해주세요",
+  invalid_fill: "배치가 바뀌었어요. 다시 골라주세요",
+  already_excluded: "이미 제외된 선수예요",
 };
 
 export const REASON_CODES = Object.keys(COPY);
