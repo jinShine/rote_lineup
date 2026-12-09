@@ -10,10 +10,25 @@ import { Sheet } from "@/components/ui/Sheet";
 import { useToast } from "@/components/ui/Toast";
 import { PasteResolver } from "@/components/roster/PasteResolver";
 import { RedrawConfirmSheet } from "@/components/game/RedrawConfirmSheet";
-import { addAttendees, clearDraw, removeAttendee, removeAttendees, renameTemp, type AttendeeRow } from "@/features/games/actions";
+import { BundleBadge } from "@/components/game/BundleBadge";
+import { BundleSheet, type BundlePerson } from "@/components/game/BundleSheet";
+import {
+  addAttendees,
+  bundleAttendees,
+  clearDraw,
+  removeAttendee,
+  removeAttendees,
+  renameTemp,
+  unbundleAttendees,
+  type AttendeeRow,
+  type BundleUnbalanced,
+} from "@/features/games/actions";
 import type { PasteItem, RosterEntry } from "@/lib/names";
 import { NAME_MAX, normalizeName } from "@/lib/validate";
 import { useServerRev } from "@/lib/game/useServerRev";
+import { bundleFailCopy, checkBundles, dropLonelyBundles } from "@/lib/game/bundles";
+import type { TeamCount } from "@/lib/game/formats";
+import { withObject } from "@/lib/game/periods";
 
 export type { AttendeeRow };
 
@@ -47,13 +62,32 @@ type Props = {
 
 const DUP_MSG = "이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.";
 const DRAWN_MSG = "추첨 후에는 참석자를 바꾸려면 다시 추첨해야 해요";
+const UNBALANCED_MSG = "묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요";
+
+// 묶음 안내(5.2) 한 줄: "이렇게 묶으면 2팀을 … · 한 팀은 최대 3명이에요"
+const unbalancedText = (f: BundleUnbalanced) => {
+  const c = bundleFailCopy(f.teamCount, { reason: f.why, maxTeam: f.maxTeam });
+  return `${c.title} · ${c.reason}`;
+};
+
+// 고른 사람과 그들의 기존 묶음 전원을 새 번호로 바꾼다(bundle_attendees RPC와 같은 규칙)
+function applyBundle(rows: AttendeeRow[], ids: string[], no: number): AttendeeRow[] {
+  const merged = new Set(rows.filter((r) => ids.includes(r.id) && r.bundle != null).map((r) => r.bundle));
+  return rows.map((r) => (ids.includes(r.id) || (r.bundle != null && merged.has(r.bundle)) ? { ...r, bundle: no } : r));
+}
 
 function reasonMessage(reason: string): string {
   if (reason === "duplicate_name") return DUP_MSG;
   if (reason === "already_drawn") return DRAWN_MSG;
   if (reason === "invalid_name") return `이름은 1~${NAME_MAX}자로 적어주세요.`;
+  if (reason === "invalid_attendee") return "참석자가 바뀌었어요. 다시 골라주세요.";
   return "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
 }
+
+// 참석자 빼기가 실패했을 때 묶음 번호를 되돌리려고 빼기 전 값을 기억한다
+const snapshotBundles = (rows: AttendeeRow[]) => new Map(rows.map((r) => [r.id, r.bundle ?? null]));
+const restoreBundles = (rows: AttendeeRow[], before: Map<string, number | null>) =>
+  dropLonelyBundles(rows.map((r) => (before.has(r.id) ? { ...r, bundle: before.get(r.id) ?? null } : r)));
 
 // 낙관적 추가 중인 행의 임시 id
 const pendingId = (playerId: string) => `pending:${playerId}`;
@@ -86,6 +120,9 @@ export function AttendancePicker({
   // 추첨 되돌리기 확인 시트
   const [undoOpen, setUndoOpen] = useState(false);
   const [undoing, setUndoing] = useState(false);
+  // 같은 팀으로 묶기 시트 · 묶기/풀기 저장 중
+  const [bundleOpen, setBundleOpen] = useState(false);
+  const [bundleBusy, setBundleBusy] = useState(false);
 
   // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 열려 있던 시트를 닫는다. 돌아왔을 때 시트가 떠 있지 않게
   useLayoutEffect(
@@ -94,6 +131,7 @@ export function AttendancePicker({
       setGuestOpen(false);
       setRenaming(null);
       setUndoOpen(false);
+      setBundleOpen(false);
     },
     [],
   );
@@ -105,7 +143,20 @@ export function AttendancePicker({
   }, [rows]);
   const tempRows = rows.filter((r) => r.tempName !== null);
   const count = rows.length;
-  const canDraw = count >= teamCount * 2;
+  const tc = teamCount as TeamCount;
+  // 묶음 때문에 고르게 나눌 수 없으면 추첨을 막는다(추첨 뒤에는 판정하지 않는다)
+  const unbalanced = !drawn && !checkBundles(rows.map((r) => ({ id: r.id, bundle: r.bundle ?? null })), tc).ok;
+  const canDraw = count >= teamCount * 2 && !unbalanced;
+  // 묶음 번호 → 이름(가나다순). 요약 줄에 쓴다
+  const bundleGroups = useMemo(() => {
+    const m = new Map<number, string[]>();
+    for (const r of rows) if (r.bundle != null) m.set(r.bundle, [...(m.get(r.bundle) ?? []), r.name]);
+    return [...m.entries()].sort(([a], [b]) => a - b).map(([no, names]) => ({ no, names: names.sort((a, b) => a.localeCompare(b, "ko")) }));
+  }, [rows]);
+  // 묶기 시트에 보일 참석자(저장 중인 임시 행 제외)
+  const bundlePeople: BundlePerson[] = rows
+    .filter((r) => !r.id.startsWith("pending:"))
+    .map((r) => ({ id: r.id, name: r.name, bundle: r.bundle ?? null, guest: r.tempName !== null }));
 
   const allPlayerNames = useMemo(() => playerNames ?? players.map((p) => p.displayName), [playerNames, players]);
   const takenNames = useMemo(() => new Set([...allPlayerNames, ...rows.map((r) => r.name)]), [allPlayerNames, rows]);
@@ -147,7 +198,9 @@ export function AttendancePicker({
   const removeRows = async (targets: AttendeeRow[]) => {
     if (targets.length === 0) return;
     const keys = targets.map((r) => r.playerId ?? r.id);
-    setRows((cur) => cur.filter((r) => !targets.some((t) => t.id === r.id)));
+    const bundleOf = snapshotBundles(rows);
+    // 서버처럼 한 명만 남은 묶음은 화면에서도 바로 푼다
+    setRows((cur) => dropLonelyBundles(cur.filter((r) => !targets.some((t) => t.id === r.id))));
     setBusyFor(keys, true);
     const results = await Promise.all(targets.map((t) => removeAttendee(t.id)));
     setBusyFor(keys, false);
@@ -156,7 +209,7 @@ export function AttendancePicker({
       return !r.ok && r.reason !== "not_found";
     });
     if (back.length > 0) {
-      setRows((cur) => [...cur, ...back]);
+      setRows((cur) => restoreBundles([...cur, ...back], bundleOf));
       const first = results.find((r) => !r.ok);
       failed(first && !first.ok ? first.reason : "unknown");
     }
@@ -167,12 +220,13 @@ export function AttendancePicker({
     const targets = rows.filter((r) => r.playerId !== null && !r.id.startsWith("pending:"));
     if (targets.length === 0) return;
     const keys = targets.map((r) => r.playerId ?? r.id);
-    setRows((cur) => cur.filter((r) => !targets.some((t) => t.id === r.id)));
+    const bundleOf = snapshotBundles(rows);
+    setRows((cur) => dropLonelyBundles(cur.filter((r) => !targets.some((t) => t.id === r.id))));
     setBusyFor(keys, true);
     const res = await removeAttendees(gameId, targets.map((t) => t.id));
     setBusyFor(keys, false);
     if (!res.ok) {
-      setRows((cur) => [...cur, ...targets.filter((t) => !cur.some((r) => r.id === t.id))]);
+      setRows((cur) => restoreBundles([...cur, ...targets.filter((t) => !cur.some((r) => r.id === t.id))], bundleOf));
       failed(res.reason);
     }
   };
@@ -207,8 +261,9 @@ export function AttendancePicker({
     setPasteOpen(false);
   };
 
-  // 게스트 한 명 추가(같은 addAttendees의 temps). 오류 문구는 시트가 보여준다
-  const addGuest = async (name: string): Promise<string | null> => {
+  // 게스트 한 명 추가(같은 addAttendees의 temps). 오류 문구는 시트가 보여준다.
+  // "같이 온 사람"을 골랐으면 이어서 둘을 묶는다. 묶으면 고르게 나눌 수 없으면 게스트만 남기고 안내한다
+  const addGuest = async (name: string, companionId: string | null): Promise<string | null> => {
     const res = await addAttendees(gameId, [], [name]);
     if (!res.ok) {
       if (res.reason === "already_drawn") {
@@ -222,8 +277,62 @@ export function AttendancePicker({
     const added = res.data.added;
     setRows((cur) => [...cur.filter((r) => !added.some((a) => a.id === r.id)), ...added]);
     setGuestOpen(false);
-    toast(`${added[0]?.name ?? name}님을 게스트로 추가했어요`);
+    const guestMsg = `${added[0]?.name ?? name}님을 게스트로 추가했어요`;
+    const guestId = added[0]?.id;
+    if (!companionId || !guestId) {
+      toast(guestMsg);
+      return null;
+    }
+    const ids = [guestId, companionId];
+    const b = await bundleAttendees(gameId, ids);
+    if (b.ok) {
+      const no = b.data.bundleNo;
+      const size = applyBundle([...rows, ...added], ids, no).filter((r) => r.bundle === no).length;
+      setRows((cur) => applyBundle(cur, ids, no));
+      toast(`${guestMsg} · ${size}명을 같은 팀으로 묶었어요`);
+    } else if (b.reason === "bundles_unbalanced") {
+      toast(unbalancedText(b as BundleUnbalanced));
+    } else {
+      toast(`${guestMsg} · 묶지는 못했어요. 다시 묶어주세요`);
+      if (b.reason === "already_drawn" || b.reason === "invalid_attendee") router.refresh();
+    }
     return null;
+  };
+
+  // 묶기 시트 제출. 실패 문구는 시트가 보여준다
+  const submitBundle = async (ids: string[]): Promise<string | null> => {
+    setBundleBusy(true);
+    const res = await bundleAttendees(gameId, ids);
+    setBundleBusy(false);
+    if (!res.ok) {
+      if (res.reason === "already_drawn") {
+        setBundleOpen(false);
+        failed(res.reason);
+        return null;
+      }
+      // 화면이 오래돼 서버와 판정이 달랐거나 참석자가 바뀌었으면 새 상태를 받아온다
+      if (res.reason === "bundles_unbalanced" || res.reason === "invalid_attendee") router.refresh();
+      return res.reason === "bundles_unbalanced" ? unbalancedText(res as BundleUnbalanced) : reasonMessage(res.reason);
+    }
+    const next = applyBundle(rows, ids, res.data.bundleNo);
+    setRows(next);
+    setBundleOpen(false);
+    toast(`${next.filter((r) => r.bundle === res.data.bundleNo).length}명을 같은 팀으로 묶었어요`);
+    return null;
+  };
+
+  // 묶음 하나를 통째로 푼다(낙관적). 실패하면 되돌린다
+  const unbundle = async (no: number) => {
+    const ids = rows.filter((r) => r.bundle === no).map((r) => r.id);
+    setRows((cur) => cur.map((r) => (r.bundle === no ? { ...r, bundle: null } : r)));
+    setBundleBusy(true);
+    const res = await unbundleAttendees(gameId, no);
+    setBundleBusy(false);
+    if (!res.ok && res.reason !== "not_found") {
+      setRows((cur) => cur.map((r) => (ids.includes(r.id) ? { ...r, bundle: no } : r)));
+      return failed(res.reason);
+    }
+    toast(`${withObject(`묶음 ${no}`)} 풀었어요`);
   };
 
   // 추첨을 되돌리고(팀 배정·배치 삭제) 이 화면을 새로 불러와 편집 상태로 돌아온다
@@ -272,9 +381,40 @@ export function AttendancePicker({
     </div>
   );
 
+  // [🔗 같은 팀으로 묶기] + 묶음 요약 줄("묶음 1 · 김민수, 홍길동" [풀기]). 추첨 뒤에는 비활성
+  const bundleSection = (
+    <section aria-label="같은 팀 묶음" className="mt-5">
+      <button
+        type="button"
+        onClick={() => setBundleOpen(true)}
+        disabled={drawn || bundleBusy || bundlePeople.length < 2}
+        className="flex min-h-12 w-full items-center justify-center rounded-[14px] border border-line bg-card px-2 text-[13px] font-extrabold text-text transition-transform active:scale-[0.98] disabled:opacity-40"
+      >
+        🔗 같은 팀으로 묶기
+      </button>
+      {bundleGroups.length > 0 && (
+        <ul className="mt-1.5 divide-y divide-line">
+          {bundleGroups.map((g) => (
+            <li key={g.no} className="flex min-h-12 items-center gap-2 px-1">
+              <span aria-hidden="true" className="shrink-0 text-[13px]">
+                🔗
+              </span>
+              <span className="min-w-0 flex-1 break-keep text-[13px] font-semibold">
+                묶음 {g.no} · {g.names.join(", ")}
+              </span>
+              <TextAction label={`묶음 ${g.no} 풀기`} disabled={drawn || bundleBusy} onClick={() => void unbundle(g.no)}>
+                풀기
+              </TextAction>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+
   return (
     <>
-      <div className="flex-1 px-[18px] pb-44">
+      <div className={`flex-1 px-[18px] ${unbalanced ? "pb-52" : "pb-44"}`}>
         {drawn ? (
           <>
             <div className="mb-3 mt-1 rounded-[14px] border border-line bg-card px-3.5 py-3 text-[13px] text-sub">
@@ -304,6 +444,7 @@ export function AttendancePicker({
                       <span className="flex items-center gap-1.5 text-[15px] font-semibold">
                         <span className="truncate">{r.name}</span>
                         {r.tempName !== null && <Chip>게스트</Chip>}
+                        {r.bundle != null && <BundleBadge no={r.bundle} />}
                       </span>
                       {p && <span className="block text-xs text-sub">{p.mainPos ?? "포지션 미정"}</span>}
                     </span>
@@ -311,6 +452,7 @@ export function AttendancePicker({
                 );
               })}
             </ul>
+            {bundleSection}
           </>
         ) : (
           <>
@@ -335,6 +477,7 @@ export function AttendancePicker({
                 {visiblePlayers.map((p) => {
                   const on = byPlayer.has(p.id);
                   const pending = busy.has(p.id);
+                  const bundle = byPlayer.get(p.id)?.bundle;
                   return (
                     <li key={p.id}>
                       <button
@@ -347,7 +490,10 @@ export function AttendancePicker({
                       >
                         <Avatar src={p.photoUrl} alt={p.photoUrl ? `${p.displayName} 사진` : ""} />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[15px] font-semibold">{p.displayName}</span>
+                          <span className="flex items-center gap-1.5 text-[15px] font-semibold">
+                            <span className="truncate">{p.displayName}</span>
+                            {bundle != null && <BundleBadge no={bundle} />}
+                          </span>
                           <span className="block text-xs text-sub">
                             {p.mainPos ?? "포지션 미정"}
                             {p.lastAttended ? " · 지난 경기 참석" : ""}
@@ -382,6 +528,7 @@ export function AttendancePicker({
                       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[15px] font-semibold">
                         <span className="truncate">{r.name}</span>
                         <Chip>게스트</Chip>
+                        {r.bundle != null && <BundleBadge no={r.bundle} />}
                       </span>
                       <TextAction label={`${r.name} 이름 수정`} onClick={() => setRenaming(r)}>
                         이름 수정
@@ -394,12 +541,19 @@ export function AttendancePicker({
                 </ul>
               </section>
             )}
+            {bundleSection}
           </>
         )}
       </div>
 
       {/* 카운터 줄부터는 불투명 배경: 스크롤된 목록 위에 글자가 겹치지 않게 */}
       <div className="fixed inset-x-0 bottom-0 z-20 mx-auto w-full max-w-[430px] bg-[linear-gradient(to_bottom,transparent,var(--color-bg)_22px)] px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-6">
+        {unbalanced && (
+          <p className="mb-1.5 flex justify-center gap-1.5 break-keep text-center text-[13px] font-bold text-warn">
+            <span aria-hidden="true">⚠</span>
+            <span>{UNBALANCED_MSG}</span>
+          </p>
+        )}
         <Summary count={count} teamCount={teamCount} format={format} />
         {canDraw ? (
           <Link
@@ -439,7 +593,16 @@ export function AttendancePicker({
       </Sheet>
 
       {guestOpen && (
-        <GuestSheet taken={takenNames} onClose={() => setGuestOpen(false)} onAdd={addGuest} />
+        <GuestSheet
+          taken={takenNames}
+          companions={bundlePeople}
+          onClose={() => setGuestOpen(false)}
+          onAdd={addGuest}
+        />
+      )}
+
+      {bundleOpen && (
+        <BundleSheet people={bundlePeople} teamCount={tc} onClose={() => setBundleOpen(false)} onSubmit={submitBundle} />
       )}
 
       {renaming && (
@@ -537,18 +700,23 @@ function AddButton({
 }
 
 // 게스트 한 명 추가. 이름 규칙(길이·팀원/다른 참석자와 중복)은 이름 수정과 같다.
-// 나중에 "누구랑 같이 왔나요?" 칸이 이름 칸 아래에 들어온다
+// "같이 온 사람 (선택)"을 고르면 추가하면서 그 사람과 같은 팀으로 묶는다
 function GuestSheet({
   taken,
+  companions,
   onClose,
   onAdd,
 }: {
   taken: Set<string>;
+  // "같이 온 사람"으로 고를 수 있는 현재 참석자
+  companions: { id: string; name: string }[];
   onClose: () => void;
   // 실패하면 시트에 보여줄 문구, 성공하면 null(시트는 부모가 닫는다)
-  onAdd: (name: string) => Promise<string | null>;
+  onAdd: (name: string, companionId: string | null) => Promise<string | null>;
 }) {
   const [name, setName] = useState("");
+  const [companion, setCompanion] = useState("");
+  const companionId = useId();
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inputId = useId();
@@ -562,7 +730,7 @@ function GuestSheet({
     if (dup || invalid || saving) return;
     setSaving(true);
     setServerError(null);
-    const message = await onAdd(clean);
+    const message = await onAdd(clean, companion || null);
     setSaving(false);
     if (message) setServerError(message);
   };
@@ -592,6 +760,27 @@ function GuestSheet({
             <span aria-hidden="true">⚠ </span>
             {error}
           </p>
+        )}
+        {companions.length > 0 && (
+          <>
+            <label htmlFor={companionId} className="mb-1.5 mt-4 block text-xs font-bold text-sub">
+              같이 온 사람 (선택)
+            </label>
+            <select
+              id={companionId}
+              value={companion}
+              onChange={(e) => setCompanion(e.target.value)}
+              className="h-12 w-full rounded-xl border border-line bg-bg2 px-3 text-base text-text outline-none focus:border-lime/60"
+            >
+              <option value="">없음</option>
+              {companions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 break-keep text-xs text-sub">고르면 추첨할 때 같은 팀이 돼요</p>
+          </>
         )}
         <div className="mt-4 flex gap-2">
           <Button variant="secondary" className="w-2/5! shrink-0" onClick={onClose}>

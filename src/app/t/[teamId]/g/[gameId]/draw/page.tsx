@@ -9,6 +9,7 @@ import { getMembership } from "@/lib/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { formatGameDateShort } from "@/lib/game/datetime";
 import { drawTeams } from "@/lib/game/draw";
+import { checkBundles } from "@/lib/game/bundles";
 import type { TeamCount } from "@/lib/game/formats";
 import type { TeamLabel } from "@/lib/teamColors";
 import { UUID_RE } from "@/lib/validate";
@@ -44,7 +45,7 @@ async function Draw({ params }: { params: Params }) {
   const [{ data: attendeeRows }, { data: sides }, { count: quarterCount }] = await Promise.all([
     supabase
       .from("attendees")
-      .select("id, name_snapshot, side_id, side_order")
+      .select("id, name_snapshot, side_id, side_order, bundle_no")
       .eq("game_id", gameId)
       .is("excluded_at", null)
       .order("created_at"),
@@ -54,7 +55,7 @@ async function Draw({ params }: { params: Params }) {
 
   const teamCount = game.team_count as TeamCount;
   const rows = attendeeRows ?? [];
-  const attendees = rows.map((a) => ({ id: a.id, name: a.name_snapshot }));
+  const attendees = rows.map((a) => ({ id: a.id, name: a.name_snapshot, bundle: (a.bundle_no as number | null) ?? null }));
   const attendHref = `/t/${teamId}/g/${gameId}/attend`;
   const header = <Header title="팀 추첨" backHref={attendHref} right={formatGameDateShort(game.starts_at)} />;
 
@@ -78,6 +79,27 @@ async function Draw({ params }: { params: Params }) {
     );
   }
 
+  // 묶음 때문에 팀을 고르게 나눌 수 없으면 추첨하지 않는다(참석자 화면과 같은 판정)
+  if (!checkBundles(attendees, teamCount).ok) {
+    return (
+      <>
+        {header}
+        <div className="px-[18px] pt-6 text-center">
+          <p className="mb-4 flex justify-center gap-1.5 break-keep text-[14px] text-sub">
+            <span aria-hidden="true">⚠</span>
+            <span>묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요</span>
+          </p>
+          <Link
+            href={attendHref}
+            className="inline-flex h-11 items-center rounded-xl border border-line bg-card2 px-4 text-[13px] font-extrabold"
+          >
+            참석자 화면으로
+          </Link>
+        </div>
+      </>
+    );
+  }
+
   // 확정된 추첨이 있으면 그대로, 없으면 여기서 새로 뽑는다(저장은 [라인업 짜기]에서)
   const labelOf = new Map((sides ?? []).map((s) => [s.id, s.label as TeamLabel]));
   const committed = rows.some((a) => a.side_id !== null);
@@ -90,9 +112,12 @@ async function Draw({ params }: { params: Params }) {
       if (label) initial[label].push(a.id);
     }
   } else {
+    const bundles = new Map(attendees.flatMap((a) => (a.bundle != null ? [[a.id, a.bundle] as const] : [])));
     initial = drawTeams(
       attendees.map((a) => a.id),
       teamCount,
+      Math.random,
+      bundles,
     );
   }
 

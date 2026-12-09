@@ -1,6 +1,7 @@
 import type { TeamCount } from "./formats";
 
-export type BundleInput = { id: string; bundle: number | null };
+// bundle이 없거나 null이면 혼자인 사람
+export type BundleInput = { id: string; bundle?: number | null };
 
 export type BundleCheck = { ok: true } | { ok: false; reason: "too_big" | "skewed"; maxTeam: number };
 
@@ -52,4 +53,30 @@ export function checkBundles(attendees: BundleInput[], teamCount: TeamCount): Bu
   if (sizes.some((s) => s > maxTeam)) return { ok: false, reason: "too_big", maxTeam };
   const chunks = [...sizes, ...Array<number>(singles).fill(1)];
   return packChunks(chunks, teamSizes(n, teamCount)) ? { ok: true } : { ok: false, reason: "skewed", maxTeam };
+}
+
+// 고른 사람(ids)과 그들이 이미 속한 묶음 전원을 새 번호(최대+1)로 합친 결과. bundle_attendees RPC와 같은 규칙
+export function previewBundle<T extends BundleInput>(attendees: T[], ids: string[]): T[] {
+  const chosen = new Set(ids);
+  const merged = new Set(attendees.filter((a) => chosen.has(a.id) && a.bundle != null).map((a) => a.bundle));
+  const next = Math.max(0, ...attendees.map((a) => a.bundle ?? 0)) + 1;
+  return attendees.map((a) => (chosen.has(a.id) || (a.bundle != null && merged.has(a.bundle)) ? { ...a, bundle: next } : a));
+}
+
+// 한 명만 남은 묶음은 푼다(참석자를 뺀 뒤 서버 remove_attendee(s)와 같은 규칙)
+export function dropLonelyBundles<T extends BundleInput>(attendees: T[]): T[] {
+  const counts = new Map<number, number>();
+  for (const a of attendees) if (a.bundle != null) counts.set(a.bundle, (counts.get(a.bundle) ?? 0) + 1);
+  return attendees.map((a) => (a.bundle != null && counts.get(a.bundle) === 1 ? { ...a, bundle: null } : a));
+}
+
+// 고르게 나눌 수 없을 때의 안내 제목·이유 한 줄
+export function bundleFailCopy(
+  teamCount: number,
+  fail: { reason: "too_big" | "skewed"; maxTeam: number },
+): { title: string; reason: string } {
+  return {
+    title: `이렇게 묶으면 ${teamCount}팀을 고르게 나눌 수 없어요`,
+    reason: fail.reason === "too_big" ? `한 팀은 최대 ${fail.maxTeam}명이에요` : "묶음 크기 때문에 인원이 한쪽으로 쏠려요",
+  };
 }

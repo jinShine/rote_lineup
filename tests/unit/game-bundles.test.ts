@@ -35,3 +35,37 @@ describe("checkBundles", () => {
     expect(checkBundles(people([3], 0), 2)).toEqual({ ok: true });
   });
 });
+
+describe("previewBundle", () => {
+  it("고른 사람에게 새 번호(최대+1)를 준다", async () => {
+    const { previewBundle } = await import("@/lib/game/bundles");
+    const out = previewBundle(people([], 3), ["s0", "s1"]);
+    expect(out.map((a) => a.bundle)).toEqual([1, 1, null]);
+  });
+  it("이미 묶인 사람을 고르면 그 묶음 전원과 합친다", async () => {
+    const { previewBundle } = await import("@/lib/game/bundles");
+    const out = previewBundle(people([2, 2], 1), ["b0-0", "s0"]);
+    expect(out.map((a) => a.bundle)).toEqual([3, 3, 2, 2, 3]);
+  });
+});
+
+describe("dropLonelyBundles", () => {
+  it("한 명만 남은 묶음은 푼다", async () => {
+    const { dropLonelyBundles } = await import("@/lib/game/bundles");
+    const out = dropLonelyBundles([...people([2], 0).slice(0, 1), ...people([], 1)]);
+    expect(out.map((a) => a.bundle)).toEqual([null, null]);
+    const kept = dropLonelyBundles(people([2], 1));
+    expect(kept.map((a) => a.bundle)).toEqual([1, 1, null]);
+  });
+});
+
+describe("bundleFailCopy", () => {
+  it("제목과 이유 한 줄", async () => {
+    const { bundleFailCopy } = await import("@/lib/game/bundles");
+    expect(bundleFailCopy(2, { reason: "too_big", maxTeam: 3 })).toEqual({
+      title: "이렇게 묶으면 2팀을 고르게 나눌 수 없어요",
+      reason: "한 팀은 최대 3명이에요",
+    });
+    expect(bundleFailCopy(3, { reason: "skewed", maxTeam: 2 }).reason).toBe("묶음 크기 때문에 인원이 한쪽으로 쏠려요");
+  });
+});

@@ -7,6 +7,7 @@ import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
 import { Ladder, LADDER_END } from "@/components/game/Ladder";
 import { RedrawConfirmSheet } from "@/components/game/RedrawConfirmSheet";
+import { BundleBadge } from "@/components/game/BundleBadge";
 import { commitDraw } from "@/features/games/actions";
 import { drawTeams, swapAcross } from "@/lib/game/draw";
 import type { TeamCount } from "@/lib/game/formats";
@@ -21,7 +22,8 @@ type Props = {
   teamCount: TeamCount;
   format: number;
   quarterCount: number;
-  attendees: { id: string; name: string }[];
+  // bundle: 같은 팀으로 묶인 번호(없으면 null). [다시 추첨]이 묶음을 한 팀에 넣는다
+  attendees: { id: string; name: string; bundle?: number | null }[];
   // 처음 보여줄 팀. committed면 DB에 확정된 추첨, 아니면 서버가 방금 뽑은(아직 저장 안 한) 추첨
   initial: Teams;
   committed: boolean;
@@ -50,6 +52,7 @@ function dropDelay(teamIdx: number, i: number, maxLen: number) {
 function failMessage(reason: string): string {
   if (reason === "invalid_draw") return "참석자가 바뀌었어요. 다시 추첨해주세요.";
   if (reason === "not_enough") return "참석자가 부족해서 추첨할 수 없어요.";
+  if (reason === "bundles_unbalanced") return "묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요";
   return "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
 }
 
@@ -80,13 +83,14 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
 
   const labels = LABELS.slice(0, teamCount);
   const nameOf = new Map(attendees.map((a) => [a.id, a.name]));
+  const bundleOf = new Map(attendees.flatMap((a) => (a.bundle != null ? [[a.id, a.bundle] as const] : [])));
   const maxLen = Math.max(...labels.map((l) => teams[l].length));
   const showAnim = animate && !reduced;
   // 확인 뒤에 바꾼 게 없더라도 저장한다(확인 = 배치 초기화에 동의)
   const changed = !committed || unlocked;
 
   const redraw = () => {
-    setTeams(drawTeams(attendees.map((a) => a.id), teamCount));
+    setTeams(drawTeams(attendees.map((a) => a.id), teamCount, Math.random, bundleOf));
     setSelected(null);
     setDrawKey((k) => k + 1);
     setAnimate(true);
@@ -126,7 +130,7 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
     if (!res.ok) {
       setSaving(false);
       toast(failMessage(res.reason));
-      if (res.reason === "invalid_draw" || res.reason === "not_enough") router.refresh();
+      if (res.reason === "invalid_draw" || res.reason === "not_enough" || res.reason === "bundles_unbalanced") router.refresh();
       return;
     }
     router.push(href);
@@ -164,6 +168,7 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
                   {ids.map((id, i) => {
                     const on = selected === id;
                     const name = nameOf.get(id) ?? "";
+                    const bundle = bundleOf.get(id);
                     return (
                       <button
                         key={id}
@@ -181,6 +186,7 @@ export function DrawBoard({ teamId, gameId, teamCount, format, quarterCount, att
                           }`}
                         >
                           {name}
+                          {bundle != null && <BundleBadge no={bundle} />}
                           {on && <span className="text-[11px] font-extrabold text-lime">선택됨</span>}
                         </span>
                       </button>

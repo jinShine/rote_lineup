@@ -248,3 +248,10 @@ export async function setShareClosed(gameId: string, closed: boolean) {
   const { error } = await admin().from("games").update({ share_closed: closed }).eq("id", gameId);
   if (error) throw error;
 }
+
+// 테스트 전용: 경기 참석자 이름 → 묶음 번호(없으면 null)
+export async function readBundles(gameId: string): Promise<Record<string, number | null>> {
+  const { data, error } = await admin().from("attendees").select("name_snapshot, bundle_no").eq("game_id", gameId);
+  if (error) throw error;
+  return Object.fromEntries((data ?? []).map((a) => [a.name_snapshot, a.bundle_no]));
+}

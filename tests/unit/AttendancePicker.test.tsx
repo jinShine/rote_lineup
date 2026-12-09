@@ -10,7 +10,11 @@ const toast = vi.fn();
 const renameTemp = vi.fn();
 const clearDraw = vi.fn();
 const refresh = vi.fn();
+const bundleAttendees = vi.fn();
+const unbundleAttendees = vi.fn();
 vi.mock("@/features/games/actions", () => ({
+  bundleAttendees: (...a: unknown[]) => bundleAttendees(...a),
+  unbundleAttendees: (...a: unknown[]) => unbundleAttendees(...a),
   addAttendees: (...a: unknown[]) => addAttendees(...a),
   removeAttendee: (...a: unknown[]) => removeAttendee(...a),
   removeAttendees: (...a: unknown[]) => removeAttendees(...a),
@@ -61,6 +65,8 @@ beforeEach(() => {
   renameTemp.mockReset();
   clearDraw.mockReset();
   refresh.mockReset();
+  bundleAttendees.mockReset();
+  unbundleAttendees.mockReset();
 });
 
 describe("AttendancePicker 카운터", () => {
@@ -510,5 +516,129 @@ describe("AttendancePicker 서버 값 다시 맞추기(Activity로 보존된 화
     const { rerender } = render(<AttendancePicker {...props} attendees={temps(2)} serverRev={1} />);
     rerender(<AttendancePicker {...props} attendees={temps(5)} serverRev={1} />);
     expect(summary()).toMatch(/^2명/);
+  });
+});
+
+describe("AttendancePicker 묶음", () => {
+  const row = (id: string, name: string, bundle: number | null, guest = false): AttendeeRow =>
+    guest ? { id, playerId: null, tempName: name, name, bundle } : { id, playerId: `p-${id}`, tempName: null, name, bundle };
+  const members = ["김민수", "이준호", "박서진", "최유리"];
+  const players = members.map((n, i) => player(`p-a${i}`, n));
+  const base = (): AttendeeRow[] => [
+    row("a0", "김민수", 1),
+    row("a1", "이준호", null),
+    row("a2", "박서진", 2),
+    row("a3", "최유리", 2),
+    row("g1", "홍길동", 1, true),
+  ];
+
+  it("묶인 행에 🔗번호, 목록 아래 '묶음 N · 이름, 이름'과 [풀기]", () => {
+    setup({ players, attendees: base() });
+    expect(screen.getByRole("checkbox", { name: /김민수/ })).toHaveTextContent("🔗1");
+    expect(screen.getByRole("checkbox", { name: /이준호/ })).not.toHaveTextContent("🔗");
+    expect(within(screen.getByRole("region", { name: /^게스트/ })).getByText("🔗1")).toBeInTheDocument();
+    expect(screen.getByText("묶음 1 · 김민수, 홍길동")).toBeInTheDocument();
+    expect(screen.getByText("묶음 2 · 박서진, 최유리")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "묶음 1 풀기" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "🔗 같은 팀으로 묶기" })).toBeEnabled();
+  });
+
+  it("[풀기]는 unbundleAttendees를 부르고 배지를 지운 뒤 알린다", async () => {
+    unbundleAttendees.mockResolvedValue({ ok: true, data: undefined });
+    const user = setup({ players, attendees: base() });
+    await user.click(screen.getByRole("button", { name: "묶음 1 풀기" }));
+    expect(unbundleAttendees).toHaveBeenCalledWith("g1", 1);
+    await waitFor(() => expect(screen.queryByText("묶음 1 · 김민수, 홍길동")).toBeNull());
+    expect(screen.getByRole("checkbox", { name: /김민수/ })).not.toHaveTextContent("🔗");
+    expect(toast).toHaveBeenCalledWith("묶음 1을 풀었어요");
+  });
+
+  it("묶기 시트에서 고르고 제출하면 bundleAttendees 후 배지가 생기고 알린다", async () => {
+    bundleAttendees.mockResolvedValue({ ok: true, data: { bundleNo: 3 } });
+    const user = setup({ players, attendees: [row("a0", "김민수", null), row("a1", "이준호", null), row("a2", "박서진", null), row("a3", "최유리", null)] });
+    await user.click(screen.getByRole("button", { name: "🔗 같은 팀으로 묶기" }));
+    const sheet = screen.getByRole("dialog", { name: "같은 팀으로 묶기" });
+    await user.click(within(sheet).getByRole("checkbox", { name: /김민수/ }));
+    await user.click(within(sheet).getByRole("checkbox", { name: /최유리/ }));
+    await user.click(within(sheet).getByRole("button", { name: "2명 묶기" }));
+    expect(bundleAttendees).toHaveBeenCalledWith("g1", ["a0", "a3"]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("묶음 3 · 김민수, 최유리")).toBeInTheDocument();
+    expect(toast).toHaveBeenCalledWith("2명을 같은 팀으로 묶었어요");
+  });
+
+  it("묶음의 한 사람을 빼면 혼자 남은 사람의 배지도 사라진다", async () => {
+    removeAttendee.mockResolvedValue({ ok: true, data: undefined });
+    const user = setup({ players, attendees: base() });
+    await user.click(screen.getByRole("checkbox", { name: /박서진/ }));
+    await waitFor(() => expect(screen.queryByText(/^묶음 2/)).toBeNull());
+    expect(screen.getByRole("checkbox", { name: /최유리/ })).not.toHaveTextContent("🔗");
+  });
+
+  it("추첨 뒤에는 묶기·풀기가 비활성", () => {
+    setup({ players, attendees: base(), drawn: true });
+    expect(screen.getByText("🔗 같은 팀으로 묶기").closest("button")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "묶음 1 풀기" })).toBeDisabled();
+  });
+
+  it("묶음 때문에 고르게 나눌 수 없으면 경고하고 [팀 추첨하기]가 비활성", () => {
+    // 3팀 · 6명에 3명 묶음 → 한 팀 최대 2명
+    setup({
+      teamCount: 3,
+      players,
+      attendees: [row("a0", "김민수", 1), row("a1", "이준호", 1), row("a2", "박서진", 1), row("a3", "최유리", null), row("g1", "홍길동", null, true), row("g2", "용병", null, true)],
+    });
+    expect(screen.getByText("묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "팀 추첨하기" })).toBeDisabled();
+    expect(screen.queryByRole("link", { name: "팀 추첨하기" })).toBeNull();
+  });
+});
+
+describe("AttendancePicker 게스트 '같이 온 사람'", () => {
+  const players = [player("p1", "김민수"), player("p2", "이준호")];
+  const attendees: AttendeeRow[] = [
+    { id: "a1", playerId: "p1", tempName: null, name: "김민수", bundle: null },
+    { id: "a2", playerId: "p2", tempName: null, name: "이준호", bundle: null },
+  ];
+  const openGuest = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole("button", { name: "게스트 추가" }));
+    return screen.getByRole("dialog", { name: "게스트 추가" });
+  };
+
+  it("'같이 온 사람 (선택)'은 기본 '없음'이고, 없음이면 묶지 않는다", async () => {
+    addAttendees.mockResolvedValue({ ok: true, data: { added: [{ id: "x9", playerId: null, tempName: "홍길동", name: "홍길동", bundle: null }] } });
+    const user = setup({ players, attendees });
+    const sheet = await openGuest(user);
+    const select = within(sheet).getByLabelText("같이 온 사람 (선택)");
+    expect(select).toHaveDisplayValue("없음");
+    expect(select).toHaveClass("text-base");
+    await user.type(within(sheet).getByLabelText("이름"), "홍길동{Enter}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(bundleAttendees).not.toHaveBeenCalled();
+  });
+
+  it("고르면 게스트를 추가한 뒤 그 사람과 묶는다", async () => {
+    addAttendees.mockResolvedValue({ ok: true, data: { added: [{ id: "x9", playerId: null, tempName: "홍길동", name: "홍길동", bundle: null }] } });
+    bundleAttendees.mockResolvedValue({ ok: true, data: { bundleNo: 1 } });
+    const user = setup({ players, attendees });
+    const sheet = await openGuest(user);
+    await user.selectOptions(within(sheet).getByLabelText("같이 온 사람 (선택)"), "김민수");
+    await user.type(within(sheet).getByLabelText("이름"), "홍길동{Enter}");
+    await waitFor(() => expect(bundleAttendees).toHaveBeenCalledWith("g1", ["x9", "a1"]));
+    await waitFor(() => expect(screen.getByText("묶음 1 · 김민수, 홍길동")).toBeInTheDocument());
+  });
+
+  it("묶으면 고르게 나눌 수 없으면 게스트는 남기고 안내를 토스트로", async () => {
+    addAttendees.mockResolvedValue({ ok: true, data: { added: [{ id: "x9", playerId: null, tempName: "홍길동", name: "홍길동", bundle: null }] } });
+    bundleAttendees.mockResolvedValue({ ok: false, reason: "bundles_unbalanced", why: "too_big", maxTeam: 2, teamCount: 2 });
+    const user = setup({ players, attendees });
+    const sheet = await openGuest(user);
+    await user.selectOptions(within(sheet).getByLabelText("같이 온 사람 (선택)"), "김민수");
+    await user.type(within(sheet).getByLabelText("이름"), "홍길동{Enter}");
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith("이렇게 묶으면 2팀을 고르게 나눌 수 없어요 · 한 팀은 최대 2명이에요"),
+    );
+    expect(within(screen.getByRole("region", { name: /^게스트/ })).getByText("홍길동")).toBeInTheDocument();
+    expect(screen.queryByText(/^묶음 1/)).toBeNull();
   });
 });

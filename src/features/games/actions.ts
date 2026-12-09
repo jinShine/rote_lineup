@@ -8,6 +8,7 @@ import { buildDrawPayload, matchDefaultSlots, type DrawMatch } from "@/lib/game/
 import { copySlots, reflowSlots, type Slot } from "@/lib/game/placements";
 import type { TeamLabel } from "@/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_RANGE } from "@/lib/game/periods";
+import { checkBundles, previewBundle } from "@/lib/game/bundles";
 
 export type GameSetupInput = {
   startsAt: string;
@@ -78,15 +79,21 @@ export async function createGame(teamId: string, input: GameSetupInput): Promise
 
 // ───────── 참석자 ─────────
 
-// 화면이 쓰는 참석자 한 줄. tempName이 있으면 임시 선수
-export type AttendeeRow = { id: string; playerId: string | null; tempName: string | null; name: string };
+// 화면이 쓰는 참석자 한 줄. tempName이 있으면 임시 선수. bundle은 같은 팀으로 묶인 번호(없으면 null)
+export type AttendeeRow = { id: string; playerId: string | null; tempName: string | null; name: string; bundle?: number | null };
 
 const TEMPS_MAX = 60;
 // 한 번에 뺄 수 있는 참석자 수(요청 크기 제한)
 const ATTENDEES_MAX = 500;
 
-type AttendeeDb = { id: string; player_id: string | null; temp_name: string | null; name_snapshot: string };
-const toRow = (a: AttendeeDb): AttendeeRow => ({ id: a.id, playerId: a.player_id, tempName: a.temp_name, name: a.name_snapshot });
+type AttendeeDb = { id: string; player_id: string | null; temp_name: string | null; name_snapshot: string; bundle_no?: number | null };
+const toRow = (a: AttendeeDb): AttendeeRow => ({
+  id: a.id,
+  playerId: a.player_id,
+  tempName: a.temp_name,
+  name: a.name_snapshot,
+  bundle: a.bundle_no ?? null,
+});
 
 // 팀원 id와 임시 이름을 함께 추가한다. 이미 참석 중인 팀원은 서버가 무시하고, 새로 추가된 행만 돌려준다
 export async function addAttendees(
@@ -137,6 +144,66 @@ export async function renameTemp(attendeeId: string, name: string): Promise<Acti
   return { ok: true, data: { name: clean } };
 }
 
+// ───────── 묶음 ─────────
+
+// 묶으면 팀을 고르게 나눌 수 없을 때. 화면이 안내 문구(5.2)를 만들 수 있게 이유·한 팀 최대 인원·팀 수를 함께 준다
+export type BundleUnbalanced = {
+  ok: false;
+  reason: "bundles_unbalanced";
+  why: "too_big" | "skewed";
+  maxTeam: number;
+  teamCount: TeamCount;
+};
+
+// 경기 팀 수와 제외되지 않은 참석자의 묶음 번호
+async function readBundleState(supabase: Supa, gameId: string) {
+  const [{ data: game }, { data: rows, error }] = await Promise.all([
+    supabase.from("games").select("team_count").eq("id", gameId).maybeSingle(),
+    supabase.from("attendees").select("id, bundle_no").eq("game_id", gameId).is("excluded_at", null),
+  ]);
+  if (!game || error || !rows) return null;
+  return {
+    teamCount: game.team_count as TeamCount,
+    attendees: rows.map((r) => ({ id: r.id as string, bundle: (r.bundle_no as number | null) ?? null })),
+  };
+}
+
+// 고른 참석자를 같은 팀으로 묶는다(이미 묶인 사람의 묶음과 합친다). 묶은 뒤 고르게 나눌 수 없으면 저장하지 않는다
+export async function bundleAttendees(
+  gameId: string,
+  attendeeIds: string[],
+): Promise<ActionResult<{ bundleNo: number }> | BundleUnbalanced> {
+  if (!UUID_RE.test(gameId) || !Array.isArray(attendeeIds) || attendeeIds.length > ATTENDEES_MAX) {
+    return { ok: false, reason: "invalid_input" };
+  }
+  if (!attendeeIds.every((id) => typeof id === "string" && UUID_RE.test(id))) return { ok: false, reason: "invalid_attendee" };
+  if (new Set(attendeeIds).size < 2) return { ok: false, reason: "too_few" };
+
+  const supabase = await createServerSupabase();
+  const state = await readBundleState(supabase, gameId);
+  if (!state) return { ok: false, reason: "not_found" };
+  // 고른 id가 이 경기 참석자가 아니면 RPC가 invalid_attendee로 거부하므로 판정은 아는 사람으로만 한다
+  const check = checkBundles(previewBundle(state.attendees, attendeeIds), state.teamCount);
+  if (!check.ok) {
+    return { ok: false, reason: "bundles_unbalanced", why: check.reason, maxTeam: check.maxTeam, teamCount: state.teamCount };
+  }
+
+  const { data, error } = await supabase.rpc("bundle_attendees", { p_game: gameId, p_attendee_ids: attendeeIds });
+  if (error || typeof data !== "number") return { ok: false, reason: error ? rpcReason(error) : "unknown" };
+  return { ok: true, data: { bundleNo: data } };
+}
+
+// 묶음 하나를 통째로 푼다
+export async function unbundleAttendees(gameId: string, bundleNo: number): Promise<ActionResult> {
+  if (!UUID_RE.test(gameId) || !Number.isInteger(bundleNo) || bundleNo < 1 || bundleNo > 32767) {
+    return { ok: false, reason: "invalid_input" };
+  }
+  const supabase = await createServerSupabase();
+  const { error } = await supabase.rpc("unbundle", { p_game: gameId, p_bundle_no: bundleNo });
+  if (error) return { ok: false, reason: rpcReason(error) };
+  return { ok: true, data: undefined };
+}
+
 // ───────── 추첨 ─────────
 
 const LABELS: TeamLabel[] = ["A", "B", "C"];
@@ -162,9 +229,15 @@ export async function commitDraw(gameId: string, teams: Record<TeamLabel, string
   }
   if (used.some((label) => clean[label].length === 0)) return fail("invalid_draw");
 
-  const { data: attendees, error: ae } = await supabase.from("attendees").select("id").eq("game_id", gameId).is("excluded_at", null);
+  const { data: attendees, error: ae } = await supabase
+    .from("attendees")
+    .select("id, bundle_no")
+    .eq("game_id", gameId)
+    .is("excluded_at", null);
   if (ae || !attendees) return fail("unknown");
   if (attendees.length < teamCount * 2) return fail("not_enough");
+  // 묶음 때문에 고르게 나눌 수 없는 상태면 추첨을 저장하지 않는다(결과가 묶음을 지켰는지는 보지 않는다: 이름 교환은 자유)
+  if (!checkBundles(attendees.map((a) => ({ id: a.id, bundle: a.bundle_no })), teamCount).ok) return fail("bundles_unbalanced");
 
   // 받은 id가 이 경기의 참석자 전원과 정확히 같아야 한다(빠짐·중복·다른 경기 id 거부)
   const given = used.flatMap((label) => clean[label]);

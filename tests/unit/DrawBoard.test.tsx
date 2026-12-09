@@ -230,3 +230,43 @@ describe("DrawBoard 서버 값 다시 맞추기(Activity로 보존된 화면)", 
     expect(namesIn("A")).toEqual(["김민수", "이준호", "박서진"]);
   });
 });
+
+describe("DrawBoard 묶음", () => {
+  // 김민수·최유리 묶음 1
+  const bundled = people.map((p) => ({ ...p, bundle: p.id === "p0" || p.id === "p3" ? 1 : null }));
+  const teamOf = (name: string) => (namesIn("A").includes(name) ? "A" : "B");
+
+  it("묶인 사람 이름 옆에 🔗번호", () => {
+    setup({ attendees: bundled });
+    expect(nameButton("김민수")).toHaveTextContent("🔗1");
+    expect(nameButton("최유리")).toHaveTextContent("🔗1");
+    expect(nameButton("이준호")).not.toHaveTextContent("🔗");
+  });
+
+  it("[다시 추첨]은 묶음을 같은 팀으로 지킨다", async () => {
+    const user = setup({ attendees: bundled });
+    for (let i = 0; i < 8; i++) {
+      await user.click(screen.getByRole("button", { name: "↻ 다시 추첨" }));
+      expect(teamOf("김민수")).toBe(teamOf("최유리"));
+    }
+  });
+
+  it("이름 교환은 묶음을 깨도 경고 없이 바꾼다", async () => {
+    const user = setup({ attendees: bundled });
+    // 초기: 김민수(A)·최유리(B)로 이미 떨어져 있다. 김민수 ↔ 이준호 교환
+    await user.click(nameButton("김민수"));
+    await user.click(nameButton("최유리"));
+    expect(namesIn("A")).toContain("최유리");
+    expect(namesIn("B")).toContain("김민수");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("서버가 bundles_unbalanced로 거부하면 안내하고 새로 불러온다", async () => {
+    commitDraw.mockResolvedValue({ ok: false, reason: "bundles_unbalanced" });
+    const user = setup({ attendees: bundled });
+    await user.click(screen.getByRole("button", { name: "라인업 짜기" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(push).not.toHaveBeenCalled();
+  });
+});

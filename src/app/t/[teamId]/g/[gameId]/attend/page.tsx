@@ -50,7 +50,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
       .order("display_name"),
     supabase
       .from("attendees")
-      .select("id, player_id, temp_name, name_snapshot, side_id")
+      .select("id, player_id, temp_name, name_snapshot, side_id, bundle_no")
       .eq("game_id", gameId)
       .is("excluded_at", null)
       .order("created_at"),
@@ -80,6 +80,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
     playerId: a.player_id,
     tempName: a.temp_name,
     name: a.name_snapshot,
+    bundle: a.bundle_no ?? null,
   }));
   const attending = new Set(attendees.map((a) => a.playerId).filter(Boolean));
   const drawn = (attendeeRows ?? []).some((a) => a.side_id !== null);

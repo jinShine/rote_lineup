@@ -116,3 +116,20 @@ export async function drawGameAs(who: Who, gameId: string): Promise<Record<TeamL
   if (re) throw re;
   return teams;
 }
+
+// 테스트 전용: 참석자 이름으로 bundle_attendees RPC를 부른다. 새 묶음 번호를 돌려준다
+export async function bundleAs(who: Who, gameId: string, names: string[]): Promise<number> {
+  const supabase = await clientAs(who);
+  const { data: rows, error } = await supabase
+    .from("attendees")
+    .select("id, name_snapshot")
+    .eq("game_id", gameId)
+    .in("name_snapshot", names);
+  if (error) throw error;
+  const { data, error: re } = await supabase.rpc("bundle_attendees", {
+    p_game: gameId,
+    p_attendee_ids: (rows ?? []).map((r) => r.id),
+  });
+  if (re) throw re;
+  return data as number;
+}

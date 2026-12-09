@@ -96,4 +96,15 @@ describe("withObject(을/를)", () => {
     expect(withObject("2경기 후반")).toBe("2경기 후반을");
     expect(withObject("하프")).toBe("하프를");
   });
+
+  it("끝이 숫자면 한국어 읽기로 고른다(묶음 1을, 묶음 2를)", async () => {
+    const { withObject } = await import("@/lib/game/periods");
+    expect(withObject("묶음 1")).toBe("묶음 1을");
+    expect(withObject("묶음 2")).toBe("묶음 2를");
+    expect(withObject("묶음 3")).toBe("묶음 3을");
+    expect(withObject("묶음 4")).toBe("묶음 4를");
+    expect(withObject("묶음 6")).toBe("묶음 6을");
+    expect(withObject("묶음 9")).toBe("묶음 9를");
+    expect(withObject("묶음 10")).toBe("묶음 10을");
+  });
 });
