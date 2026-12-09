@@ -84,7 +84,8 @@ export function drawTeams(
   rand: () => number = Math.random,
   bundles?: Map<string, number>,
 ): Record<TeamLabel, string[]> {
-  if (bundles && bundles.size > 0) return drawWithBundles(ids, teamCount, rand, bundles);
+  // 팀 수의 2배 미만이면 추첨 대상이 아니므로 묶음을 무시한다(checkBundles 판정 범위와 같다)
+  if (bundles && bundles.size > 0 && ids.length >= teamCount * 2) return drawWithBundles(ids, teamCount, rand, bundles);
   const shuffled = shuffle(ids, rand);
   const teams: Record<TeamLabel, string[]> = { A: [], B: [], C: [] };
   shuffled.forEach((id, i) => teams[LABELS[i % teamCount]].push(id));

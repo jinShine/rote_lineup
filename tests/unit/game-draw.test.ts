@@ -105,3 +105,44 @@ describe("drawTeams with bundles", () => {
     }
   });
 });
+
+describe("drawTeams bundle edge cases", () => {
+  const contiguous = (arr: string[], gids: string[]) => {
+    const idx = gids.map((id) => arr.indexOf(id));
+    return idx.every((i) => i >= 0) && Math.max(...idx) - Math.min(...idx) === gids.length - 1;
+  };
+  it("인원이 팀 수의 2배 미만이면 던지지 않고 묶음을 무시한다", () => {
+    const bundles = new Map([["a", 1], ["b", 1], ["c", 1]]);
+    const t = drawTeams(["a", "b", "c"], 2, lcg(1), bundles);
+    expect([...t.A, ...t.B, ...t.C].sort()).toEqual(["a", "b", "c"]);
+  });
+  it("현재 참석자 한 명뿐인 묶음 번호는 혼자인 사람과 같다", () => {
+    const ids = Array.from({ length: 6 }, (_, i) => `p${i}`);
+    for (let seed = 1; seed <= 20; seed++) {
+      const t = drawTeams(ids, 2, lcg(seed), new Map([["p0", 1]]));
+      expect([t.A.length, t.B.length]).toEqual([3, 3]);
+    }
+  });
+  it("30명 3팀에서 여러 묶음과 혼자인 사람이 고르게 나뉘고 연속이다", () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `p${i}`);
+    const groups = [[0, 1, 2, 3], [4, 5, 6], [7, 8], [9, 10, 11, 12, 13]];
+    const bundles = new Map<string, number>();
+    groups.forEach((g, b) => g.forEach((i) => bundles.set(`p${i}`, b + 1)));
+    for (let seed = 1; seed <= 50; seed++) {
+      const t = drawTeams(ids, 3, lcg(seed), bundles);
+      expect([t.A.length, t.B.length, t.C.length]).toEqual([10, 10, 10]);
+      for (const g of groups) {
+        const gids = g.map((i) => `p${i}`);
+        const arr = [t.A, t.B, t.C].find((a) => a.includes(gids[0]))!;
+        expect(contiguous(arr, gids)).toBe(true);
+      }
+    }
+  });
+  it("시드가 다르면 배치도 달라진다", () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `p${i}`);
+    const bundles = new Map([["p0", 1], ["p1", 1]]);
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 10; seed++) seen.add(JSON.stringify(drawTeams(ids, 2, lcg(seed), bundles)));
+    expect(seen.size).toBeGreaterThan(1);
+  });
+});
