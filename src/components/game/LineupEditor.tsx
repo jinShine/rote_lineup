@@ -1,5 +1,6 @@
 "use client";
 
+import { reasonCopy } from "@/lib/reason-copy";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -219,7 +220,7 @@ export function LineupEditor(props: Props) {
       bumpRev(res.data.draftRev);
       toast("이전 배치를 복사했어요");
     } else {
-      toast(res.reason === "nothing_to_copy" ? "복사할 이전 배치가 없어요" : SAVE_FAILED);
+      toast(res.reason === "nothing_to_copy" ? reasonCopy("nothing_to_copy") : SAVE_FAILED);
     }
     end();
     setBusy(false);
@@ -240,7 +241,7 @@ export function LineupEditor(props: Props) {
       bumpRev(rev);
       toast(`${withObject(period(index, index + 1))} 추가했어요`);
     } else {
-      toast(res.reason === "too_many_matches" ? "쿼터는 30개까지 만들 수 있어요" : SAVE_FAILED);
+      toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches") : SAVE_FAILED);
     }
     end();
     setBusy(false);
@@ -288,7 +289,7 @@ export function LineupEditor(props: Props) {
       toast("게시했어요 · 같은 링크에 바로 반영돼요");
       shareTimer.current = setTimeout(() => router.push(shareHref), SHARE_DELAY_MS);
     } else {
-      toast(res.reason === "not_drawn" ? "팀 추첨을 먼저 해주세요" : PUBLISH_FAILED);
+      toast(res.reason === "not_drawn" ? reasonCopy("not_drawn") : PUBLISH_FAILED);
     }
     setPublishing(false);
   };

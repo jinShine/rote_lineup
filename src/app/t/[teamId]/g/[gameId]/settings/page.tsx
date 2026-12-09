@@ -1,3 +1,4 @@
+import { isDrawn } from "@/lib/game/drawn";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -41,11 +42,11 @@ async function GameSettings({ params, searchParams }: { params: Params; searchPa
     .maybeSingle();
   if (!game) redirect(`/t/${teamId}`);
 
-  const [{ data: sides }, { data: matchRows }, { count: drawnCount }] = await Promise.all([
+  const [{ data: sides }, { data: matchRows }, { data: attendeeRows }] = await Promise.all([
     supabase.from("sides").select("id, label").eq("game_id", gameId),
     supabase.from("matches").select("home_side_id, away_side_id").eq("game_id", gameId).order("order_index"),
-    // 추첨 여부: 팀이 정해진 참석자가 있는가(DB의 assert_not_drawn과 같은 기준)
-    supabase.from("attendees").select("id", { count: "exact", head: true }).eq("game_id", gameId).not("side_id", "is", null),
+    // 추첨 여부: 제외되지 않은 참석자 중 팀이 정해진 사람이 있는가(DB의 is_game_drawn과 같은 기준)
+    supabase.from("attendees").select("side_id, excluded_at").eq("game_id", gameId).not("side_id", "is", null),
   ]);
 
   const labelOf = new Map((sides ?? []).map((s) => [s.id, s.label as TeamLabel]));
@@ -55,7 +56,7 @@ async function GameSettings({ params, searchParams }: { params: Params; searchPa
     return home && away ? [[home, away]] : [];
   });
 
-  const drawn = (drawnCount ?? 0) > 0;
+  const drawn = isDrawn(attendeeRows ?? []);
   // 저장하거나 뒤로 가면 들어온 곳으로: 추첨 뒤면 라인업, 아니면 참석자.
   // 새 경기 참석자 화면(from=new)에서 왔으면 저장 뒤에는 그 표시를 유지해 참석자 화면으로 돌아가고,
   // [뒤로]는 모임 홈으로 보낸다(참석자 [뒤로] → 설정 [뒤로] → 참석자 … 고리를 끊는다)

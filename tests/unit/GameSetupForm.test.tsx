@@ -110,7 +110,7 @@ describe("GameSetupForm", () => {
     createGame.mockResolvedValue({ ok: false, reason: "not_member" });
     const user = setup();
     await user.click(screen.getByRole("button", { name: "참석자 고르기" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("모임 멤버만 라인업을 짤 수 있어요.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("모임 멤버만 할 수 있어요");
     expect(push).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { reasonCopy } from "@/lib/reason-copy";
 import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -50,10 +51,7 @@ function dropDelay(teamIdx: number, i: number, maxLen: number) {
 }
 
 function failMessage(reason: string): string {
-  if (reason === "invalid_draw") return "참석자가 바뀌었어요. 다시 추첨해주세요.";
-  if (reason === "not_enough") return "참석자가 부족해서 추첨할 수 없어요.";
-  if (reason === "bundles_unbalanced") return "묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요";
-  return "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
+  return reasonCopy(reason, { fallback: "저장하지 못했어요. 잠시 후 다시 시도해주세요." });
 }
 
 type Pending = { kind: "redraw" } | { kind: "select"; id: string };

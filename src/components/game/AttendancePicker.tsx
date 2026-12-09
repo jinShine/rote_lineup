@@ -1,5 +1,6 @@
 "use client";
 
+import { reasonCopy } from "@/lib/reason-copy";
 import Link from "next/link";
 import { useId, useLayoutEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -60,9 +61,9 @@ type Props = {
   serverRev: number;
 };
 
-const DUP_MSG = "이미 같은 이름이 있어요. 구분할 이름을 붙여주세요.";
-const DRAWN_MSG = "추첨 후에는 참석자를 바꾸려면 다시 추첨해야 해요";
-const UNBALANCED_MSG = "묶음 때문에 팀을 고르게 나눌 수 없어요 · 묶음을 풀어주세요";
+const DUP_MSG = reasonCopy("duplicate_name");
+const DRAWN_MSG = reasonCopy("already_drawn");
+const UNBALANCED_MSG = reasonCopy("bundles_unbalanced");
 
 // 묶음 안내(5.2) 한 줄: "이렇게 묶으면 2팀을 … · 한 팀은 최대 3명이에요"
 const unbalancedText = (f: BundleUnbalanced) => {
@@ -74,11 +75,7 @@ const unbalancedText = (f: BundleUnbalanced) => {
 const bundleSize = (rows: AttendeeRow[], no: number) => rows.filter((r) => r.bundle === no).length;
 
 function reasonMessage(reason: string): string {
-  if (reason === "duplicate_name") return DUP_MSG;
-  if (reason === "already_drawn") return DRAWN_MSG;
-  if (reason === "invalid_name") return `이름은 1~${NAME_MAX}자로 적어주세요.`;
-  if (reason === "invalid_attendee") return "참석자가 바뀌었어요. 다시 골라주세요.";
-  return "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
+  return reasonCopy(reason, { max: NAME_MAX, fallback: "저장하지 못했어요. 잠시 후 다시 시도해주세요." });
 }
 
 // 참석자 빼기가 실패했을 때 묶음 번호를 되돌리려고 빼기 전 값을 기억한다

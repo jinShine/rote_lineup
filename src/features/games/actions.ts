@@ -1,5 +1,6 @@
 "use server";
 
+import { isDrawn } from "@/lib/game/drawn";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { rpcReason, type ActionResult } from "@/lib/action-result";
 import { NAME_MAX, normalizeName, UUID_RE } from "@/lib/validate";
@@ -238,7 +239,7 @@ export async function commitDraw(gameId: string, teams: Record<TeamLabel, string
   if (attendees.length < teamCount * 2) return fail("not_enough");
   // 추첨 전에만: 묶음 때문에 고르게 나눌 수 없는 상태면 추첨을 저장하지 않는다(결과가 묶음을 지켰는지는 보지 않는다: 이름 교환은 자유).
   // 이미 추첨된 경기는 묶음을 풀 수 없으므로 판정하지 않는다(다시 추첨·교환이 막다른 길이 되지 않게)
-  const drawn = attendees.some((a) => a.side_id !== null);
+  const drawn = isDrawn(attendees.map((a) => ({ side_id: a.side_id, excluded_at: null })));
   if (!drawn && !checkBundles(attendees.map((a) => ({ id: a.id, bundle: a.bundle_no })), teamCount).ok) {
     return fail("bundles_unbalanced");
   }
@@ -492,7 +493,7 @@ export async function updateGameSettings(gameId: string, input: GameSetupInput):
     .is("excluded_at", null)
     .not("side_id", "is", null);
   if (de || !drawnRows) return fail("unknown");
-  const drawn = drawnRows.length > 0;
+  const drawn = isDrawn(drawnRows.map((a) => ({ side_id: a.side_id, excluded_at: null })));
   if (drawn && (sport !== old.sport || teamCount !== old.teamCount)) return fail("already_drawn");
 
   const fields: Record<string, unknown> = {

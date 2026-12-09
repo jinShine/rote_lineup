@@ -1,3 +1,4 @@
+import { isDrawn } from "@/lib/game/drawn";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
@@ -83,7 +84,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
     bundle: a.bundle_no ?? null,
   }));
   const attending = new Set(attendees.map((a) => a.playerId).filter(Boolean));
-  const drawn = (attendeeRows ?? []).some((a) => a.side_id !== null);
+  const drawn = isDrawn((attendeeRows ?? []).map((a) => ({ side_id: a.side_id, excluded_at: null })));
 
   // 화면에 보일 선수만 사진 서명 URL을 만든다(private 버킷)
   const visible = (playerRows ?? []).filter((p) => p.archived_at === null || attending.has(p.id));

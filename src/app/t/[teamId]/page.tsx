@@ -1,3 +1,4 @@
+import { isDrawn } from "@/lib/game/drawn";
 import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
@@ -121,7 +122,7 @@ type HomeGame = {
 };
 
 function GameCard({ teamId, game }: { teamId: string; game: HomeGame }) {
-  const drawn = game.attendees.some((a) => a.side_id !== null);
+  const drawn = isDrawn(game.attendees);
   const count = game.attendees.filter((a) => a.excluded_at === null).length;
   const periods = periodCount(game.period_mode === "half" ? "half" : "quarter", game.matches.length);
   const summary = `${SPORT_LABEL[game.sport as keyof typeof SPORT_LABEL] ?? "풋살"} ${game.format}대${game.format} · ${game.team_count}팀 · ${periods} · 참석 ${count}명`;

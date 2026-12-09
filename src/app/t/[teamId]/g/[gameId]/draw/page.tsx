@@ -1,3 +1,4 @@
+import { isDrawn } from "@/lib/game/drawn";
 import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -81,7 +82,8 @@ async function Draw({ params }: { params: Params }) {
 
   // 추첨 전에만: 묶음 때문에 팀을 고르게 나눌 수 없으면 추첨하지 않는다(참석자 화면과 같은 판정).
   // 확정된 추첨은 묶음을 풀 수 없으므로 판정하지 않고 그대로 보여준다
-  const committed = rows.some((a) => a.side_id !== null);
+  // 읽은 행은 이미 제외된 참석자를 뺐다
+  const committed = isDrawn(rows.map((a) => ({ side_id: a.side_id, excluded_at: null })));
   if (!committed && !checkBundles(attendees, teamCount).ok) {
     return (
       <>

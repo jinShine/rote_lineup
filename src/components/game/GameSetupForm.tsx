@@ -1,5 +1,6 @@
 "use client";
 
+import { reasonCopy } from "@/lib/reason-copy";
 import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -39,15 +40,6 @@ type Props = {
   defaultDate: string;
   defaultTime: string;
   edit?: GameSetupEdit;
-};
-
-const ERRORS: Record<string, string> = {
-  not_member: "모임 멤버만 라인업을 짤 수 있어요.",
-  not_authenticated: "로그인이 필요해요. 다시 로그인해주세요.",
-  invalid_input: "입력한 내용을 확인해주세요.",
-  invalid_settings: "입력한 내용을 확인해주세요.",
-  already_drawn: "추첨 뒤에는 종목과 팀 수를 바꿀 수 없어요.",
-  not_found: "경기를 찾을 수 없어요.",
 };
 
 const qminDefault = (mode: PeriodMode, sport: Sport) => (mode === "half" ? TIME_DEFAULTS.half.soccer : TIME_DEFAULTS.quarter[sport]);
@@ -222,7 +214,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
         return;
       }
       setPending(false);
-      setError(ERRORS[res.reason] ?? "저장하지 못했어요. 잠시 후 다시 시도해주세요.");
+      setError(reasonCopy(res.reason, { scope: "settings", fallback: "저장하지 못했어요. 잠시 후 다시 시도해주세요." }));
       return;
     }
     const res = await createGame(teamId, input);
@@ -233,7 +225,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
       return;
     }
     setPending(false);
-    setError(ERRORS[res.reason] ?? "경기를 만들지 못했어요. 잠시 후 다시 시도해주세요.");
+    setError(reasonCopy(res.reason, { scope: "settings", fallback: "경기를 만들지 못했어요. 잠시 후 다시 시도해주세요." }));
   }
 
   const locked = edit?.drawn ?? false;
