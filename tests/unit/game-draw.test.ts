@@ -75,3 +75,33 @@ describe("buildDrawPayload", () => {
     expect(slots[0]).toEqual({ match_id: "m", attendee_id: "a", role: "field", pos: "GK", x: 50, d: 0.03 });
   });
 });
+
+describe("drawTeams with bundles", () => {
+  const cases = [
+    { n: 7, t: 2 as const, groups: [[0, 1, 2], [3, 4]] },
+    { n: 9, t: 3 as const, groups: [[0, 1, 2], [3, 4, 5], [6, 7]] },
+    { n: 10, t: 3 as const, groups: [[0, 1, 2, 3], [4, 5]] },
+    { n: 8, t: 2 as const, groups: [[0, 1, 2, 3]] },
+  ];
+  it("시드 50개 모두 인원 차 1 이하, 같은 묶음은 한 팀에 연속으로 배치한다", () => {
+    for (const c of cases) {
+      const ids = Array.from({ length: c.n }, (_, i) => `p${i}`);
+      const bundles = new Map<string, number>();
+      c.groups.forEach((g, b) => g.forEach((i) => bundles.set(`p${i}`, b + 1)));
+      for (let seed = 1; seed <= 50; seed++) {
+        const t = drawTeams(ids, c.t, lcg(seed), bundles);
+        const arrs = [t.A, t.B, t.C].slice(0, c.t);
+        const lens = arrs.map((a) => a.length);
+        expect(Math.max(...lens) - Math.min(...lens)).toBeLessThanOrEqual(1);
+        expect([...t.A, ...t.B, ...t.C].sort()).toEqual([...ids].sort());
+        for (const g of c.groups) {
+          const gids = g.map((i) => `p${i}`);
+          const arr = arrs.find((a) => a.includes(gids[0]))!;
+          const idx = gids.map((id) => arr.indexOf(id));
+          expect(idx.every((i) => i >= 0)).toBe(true);
+          expect(Math.max(...idx) - Math.min(...idx)).toBe(gids.length - 1);
+        }
+      }
+    }
+  });
+});
