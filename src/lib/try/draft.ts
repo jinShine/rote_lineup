@@ -5,7 +5,7 @@ import { swapSlots, type Slot } from "@/lib/game/placements";
 import { splitNames } from "@/lib/names";
 import { reasonCopy } from "@/lib/reason-copy";
 import type { TeamLabel } from "@/lib/teamColors";
-import { NAME_MAX, normalizeName } from "@/lib/validate";
+import { NAME_MAX, normalizeName, UUID_RE } from "@/lib/validate";
 
 export const DRAFT_KEY = "rote:draft:v1";
 export const DRAFT_OPENED_KEY = "rote:draft:opened";
@@ -34,6 +34,8 @@ export type Draft = {
   teams: Record<TeamLabel, string[]> | null;
   matches: DraftMatch[];
   current: number;
+  // 게시(import_draft) 재전송 식별자. 처음 보내기 전에 만들어 저장하고 다시 보낼 때도 같은 값을 쓴다
+  importId?: string;
 };
 
 const LABELS: TeamLabel[] = ["A", "B", "C"];
@@ -130,7 +132,10 @@ export function parseDraft(raw: unknown): Draft | null {
   }
   if (!isNum(value.current)) return null;
   const current = Math.min(Math.max(0, Math.trunc(value.current)), Math.max(0, matches.length - 1));
-  return { v: 1, step: value.step as DraftStep, setup, rosterText: value.rosterText, players, teams, matches, current };
+  const draft: Draft = { v: 1, step: value.step as DraftStep, setup, rosterText: value.rosterText, players, teams, matches, current };
+  // 예전 초안에는 없다. uuid가 아니면 버린다(초안은 살린다)
+  if (typeof value.importId === "string" && UUID_RE.test(value.importId)) draft.importId = value.importId;
+  return draft;
 }
 
 // GameSetupForm.changeSport와 같은 규칙

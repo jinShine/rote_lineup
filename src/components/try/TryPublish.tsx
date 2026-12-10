@@ -11,7 +11,7 @@ import { importDraft } from "@/features/try/actions";
 import { periodCount } from "@/lib/game/periods";
 import { reasonCopy } from "@/lib/reason-copy";
 import { toImportPayload } from "@/lib/try/draft";
-import { clearDraft, useDraft } from "@/lib/try/draftStore";
+import { clearDraft, saveDraft, useDraft } from "@/lib/try/draftStore";
 import { normalizeName } from "@/lib/validate";
 import { BottomBar } from "./BottomBar";
 
@@ -61,8 +61,11 @@ export function TryPublish() {
     sending.current = true;
     setPending(true);
     setError(null);
+    // 응답을 잃고 다시 눌러도 같은 모임을 돌려받도록 보내기 전에 id를 초안에 저장한다
+    const sent = draft.importId ? draft : { ...draft, importId: crypto.randomUUID() };
+    if (sent !== draft) saveDraft(sent);
     try {
-      const res = await importDraft(name, draft);
+      const res = await importDraft(name, sent);
       if (res.ok) {
         setDone(true);
         clearDraft();

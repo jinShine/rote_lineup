@@ -555,3 +555,253 @@ $$;
 
 revoke execute on function public.import_draft(text, jsonb) from public, anon;
 grant execute on function public.import_draft(text, jsonb) to authenticated;
+
+-- ───────── 최종 리뷰 수정: import_draft 재전송 멱등(op id) ─────────
+-- 커밋 뒤 응답을 잃고 다시 눌러도 모임이 둘 생기지 않게, op id별로 만든 모임·경기를 기억한다.
+-- FK 없음: 모임이 지워져도 기록이 삭제를 막지 않는다. PostgREST로 읽거나 쓸 수 없다(import_draft만 쓴다)
+create table public.draft_imports (
+  op_id      uuid primary key,
+  user_id    uuid not null,
+  team_id    uuid not null,
+  game_id    uuid not null,
+  created_at timestamptz not null default now()
+);
+alter table public.draft_imports enable row level security;
+revoke all on table public.draft_imports from public, anon, authenticated;
+
+drop function public.import_draft(text, jsonb);
+
+create function public.import_draft(p_team_name text, p_draft jsonb, p_op_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_name     text;
+  v_setup    jsonb;
+  v_players  jsonb;
+  v_teams    jsonb;
+  v_matches  jsonb;
+  v_sport    text;
+  v_mode     text;
+  v_format   int;
+  v_tc       int;
+  v_qmin     int;
+  v_rental   int;
+  v_brk      int;
+  v_labels   text[];
+  v_n        int;
+  v_team     uuid;
+  v_game     uuid;
+  v_p        jsonb;
+  v_pid      uuid;
+  v_aid      uuid;
+  v_player   jsonb := '{}'::jsonb;  -- key → player id
+  v_att      jsonb := '{}'::jsonb;  -- key → attendee id
+  v_assign   jsonb;
+  v_slots    jsonb;
+  v_prev     public.draft_imports;
+begin
+  if auth.uid() is null then
+    raise exception 'not_authenticated';
+  end if;
+
+  -- ── 같은 op id 재전송: 이미 만든 모임·경기를 그대로 돌려준다(다른 사용자의 op id는 거부) ──
+  if p_op_id is null then
+    raise exception 'invalid_draft';
+  end if;
+  select * into v_prev from public.draft_imports d where d.op_id = p_op_id;
+  if found then
+    if v_prev.user_id is distinct from auth.uid() then
+      raise exception 'invalid_draft';
+    end if;
+    return jsonb_build_object('team_id', v_prev.team_id, 'game_id', v_prev.game_id);
+  end if;
+
+  -- ── 검증: 하나라도 틀리면 invalid_draft ──
+  v_name := public.clean_name(coalesce(p_team_name, ''));
+  if char_length(v_name) < 1 or char_length(v_name) > 30 then
+    raise exception 'invalid_draft';
+  end if;
+  if jsonb_typeof(p_draft) is distinct from 'object' then
+    raise exception 'invalid_draft';
+  end if;
+  if p_draft -> 'v' is distinct from '1'::jsonb then
+    raise exception 'invalid_draft';
+  end if;
+
+  v_setup := p_draft -> 'setup';
+  if jsonb_typeof(v_setup) is distinct from 'object' then
+    raise exception 'invalid_draft';
+  end if;
+  if not (v_setup ?& array['sport', 'period_mode', 'format', 'team_count', 'qmin', 'rental', 'brk']) then
+    raise exception 'invalid_draft';
+  end if;
+  begin
+    v_sport  := v_setup ->> 'sport';
+    v_mode   := v_setup ->> 'period_mode';
+    v_format := (v_setup ->> 'format')::int;
+    v_tc     := (v_setup ->> 'team_count')::int;
+    v_qmin   := (v_setup ->> 'qmin')::int;
+    v_rental := (v_setup ->> 'rental')::int;
+    v_brk    := (v_setup ->> 'brk')::int;
+  exception when invalid_text_representation or numeric_value_out_of_range then
+    raise exception 'invalid_draft';
+  end;
+  if v_tc is null or v_tc not in (2, 3) then
+    raise exception 'invalid_draft';
+  end if;
+  v_labels := (array['A', 'B', 'C'])[1:v_tc];
+
+  -- 선수: team_count*2 ~ 60명, key는 비어 있지 않고 유일, 이름은 정리 후 1~30자
+  v_players := p_draft -> 'players';
+  if jsonb_typeof(v_players) is distinct from 'array' then
+    raise exception 'invalid_draft';
+  end if;
+  v_n := jsonb_array_length(v_players);
+  if v_n < v_tc * 2 or v_n > 60 then
+    raise exception 'invalid_draft';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v_players) e
+     where jsonb_typeof(e) <> 'object'
+        or jsonb_typeof(e -> 'key') is distinct from 'string'
+        or jsonb_typeof(e -> 'name') is distinct from 'string'
+  ) then
+    raise exception 'invalid_draft';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v_players) e
+     where e ->> 'key' = ''
+        or char_length(public.clean_name(e ->> 'name')) not between 1 and 30
+  ) then
+    raise exception 'invalid_draft';
+  end if;
+  if (select count(distinct e ->> 'key') from jsonb_array_elements(v_players) e) <> v_n then
+    raise exception 'invalid_draft';
+  end if;
+
+  -- 팀: 쓰는 라벨만, 모든 선수가 정확히 한 번, 팀마다 1명 이상, 인원 차 1 이하
+  v_teams := p_draft -> 'teams';
+  if jsonb_typeof(v_teams) is distinct from 'object' then
+    raise exception 'invalid_draft';
+  end if;
+  if (select array_agg(k order by k) from jsonb_object_keys(v_teams) k) is distinct from v_labels then
+    raise exception 'invalid_draft';
+  end if;
+  if exists (select 1 from unnest(v_labels) l where jsonb_typeof(v_teams -> l) is distinct from 'array') then
+    raise exception 'invalid_draft';
+  end if;
+  if exists (
+    select 1 from unnest(v_labels) l, jsonb_array_elements(v_teams -> l) e
+     where jsonb_typeof(e) <> 'string'
+  ) then
+    raise exception 'invalid_draft';
+  end if;
+  if (select count(*) from unnest(v_labels) l, jsonb_array_elements_text(v_teams -> l) k) <> v_n
+     or exists (
+       select 1 from jsonb_array_elements(v_players) e
+        where (select count(*) from unnest(v_labels) l, jsonb_array_elements_text(v_teams -> l) k
+                where k = e ->> 'key') <> 1
+     ) then
+    raise exception 'invalid_draft';
+  end if;
+  if (select min(jsonb_array_length(v_teams -> l)) from unnest(v_labels) l) < 1
+     or (select max(jsonb_array_length(v_teams -> l)) - min(jsonb_array_length(v_teams -> l))
+           from unnest(v_labels) l) > 1 then
+    raise exception 'invalid_draft';
+  end if;
+
+  -- 대진: 1~30개, home/away는 쓰는 라벨이고 서로 다르다. 슬롯 내용은 apply_draw가 검사한다
+  v_matches := p_draft -> 'matches';
+  if jsonb_typeof(v_matches) is distinct from 'array' then
+    raise exception 'invalid_draft';
+  end if;
+  if jsonb_array_length(v_matches) not between 1 and 30 then
+    raise exception 'invalid_draft';
+  end if;
+  if exists (
+    select 1 from jsonb_array_elements(v_matches) m
+     where jsonb_typeof(m) <> 'object'
+        or jsonb_typeof(m -> 'slots') is distinct from 'array'
+        or (m ->> 'home') is null or (m ->> 'away') is null
+        or not ((m ->> 'home') = any (v_labels)) or not ((m ->> 'away') = any (v_labels))
+        or (m ->> 'home') = (m ->> 'away')
+  ) then
+    raise exception 'invalid_draft';
+  end if;
+
+  -- ── 이름 중복(정리한 이름 기준) ──
+  if (select count(distinct public.clean_name(e ->> 'name')) from jsonb_array_elements(v_players) e) <> v_n then
+    raise exception 'name_taken';
+  end if;
+
+  -- ── 쓰기 ──
+  begin
+    v_team := public.create_team(v_name, v_sport, null);
+
+    for v_p in select e from jsonb_array_elements(v_players) e loop
+      insert into public.players (team_id, display_name)
+      values (v_team, public.clean_name(v_p ->> 'name'))
+      returning id into v_pid;
+      v_player := v_player || jsonb_build_object(v_p ->> 'key', v_pid);
+    end loop;
+
+    -- 시작 시각은 지금 다음 정시
+    v_game := public.create_game(
+      v_team, date_trunc('hour', now()) + interval '1 hour', null, v_sport, v_mode, v_format, v_tc,
+      v_qmin, v_rental, v_brk,
+      (select jsonb_agg(jsonb_build_array(m ->> 'home', m ->> 'away') order by o)
+         from jsonb_array_elements(v_matches) with ordinality as x(m, o))
+    );
+  exception
+    when check_violation then
+      raise exception 'invalid_draft';
+    when raise_exception then
+      if sqlerrm = 'invalid_pairs' then
+        raise exception 'invalid_draft';
+      end if;
+      raise;
+  end;
+
+  for v_p in select e from jsonb_array_elements(v_players) e loop
+    insert into public.attendees (game_id, team_id, player_id, name_snapshot)
+    values (v_game, v_team, (v_player ->> (v_p ->> 'key'))::uuid, public.clean_name(v_p ->> 'name'))
+    returning id into v_aid;
+    v_att := v_att || jsonb_build_object(v_p ->> 'key', v_aid);
+  end loop;
+
+  -- 팀 배열 순서 = 팀 안 순서, 대진 배열 순서 = order_index. 모르는 key는 null(apply_draw가 거부한다)
+  select coalesce(jsonb_agg(jsonb_build_object('attendee_id', v_att ->> k, 'label', l, 'order', o - 1)), '[]'::jsonb)
+    into v_assign
+    from unnest(v_labels) l, jsonb_array_elements_text(v_teams -> l) with ordinality as t(k, o);
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+           'match_id', mt.id,
+           'attendee_id', case when jsonb_typeof(s) = 'object' then v_att ->> (s ->> 'key') end,
+           'role', s -> 'role', 'pos', s -> 'pos', 'x', s -> 'x', 'd', s -> 'd')), '[]'::jsonb)
+    into v_slots
+    from jsonb_array_elements(v_matches) with ordinality as x(m, o)
+    join public.matches mt on mt.game_id = v_game and mt.order_index = o - 1
+    cross join lateral jsonb_array_elements(m -> 'slots') s;
+
+  begin
+    perform public.apply_draw(v_game, v_assign, v_slots);
+  exception when raise_exception then
+    if sqlerrm = 'invalid_draw' then
+      raise exception 'invalid_draft';
+    end if;
+    raise;
+  end;
+
+  perform public.publish_game(v_game);
+  -- 같은 트랜잭션 끝에 기록한다(실패하면 기록도 남지 않는다). 동시에 같은 op id가 오면 PK가 하나만 통과시킨다
+  insert into public.draft_imports (op_id, user_id, team_id, game_id)
+  values (p_op_id, auth.uid(), v_team, v_game);
+  return jsonb_build_object('team_id', v_team, 'game_id', v_game);
+end;
+$$;
+
+revoke execute on function public.import_draft(text, jsonb, uuid) from public, anon;
+grant execute on function public.import_draft(text, jsonb, uuid) to authenticated;

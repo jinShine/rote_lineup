@@ -80,6 +80,24 @@ describe("TryPublish", () => {
     await vi.waitFor(() => expect(button).not.toBeDisabled());
   });
 
+  it("TryPublish sends the same importId on retry after a thrown action", async () => {
+    importDraft.mockRejectedValueOnce(new Error("network")).mockResolvedValueOnce({ ok: true, data: { teamId: TEAM, gameId: GAME } });
+    seed(lineupDraft());
+    render(<TryPublish />);
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("모임 이름"), "FC 수요일");
+    await user.click(screen.getByRole("button", { name: "모임 만들고 게시하기" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    // 보내기 전에 초안에 저장해 둔다(새로고침 뒤 다시 눌러도 같은 id)
+    const first = (importDraft.mock.calls[0][1] as { importId?: string }).importId;
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(JSON.parse(window.localStorage.getItem(DRAFT_KEY)!).importId).toBe(first);
+    await user.click(screen.getByRole("button", { name: "모임 만들고 게시하기" }));
+    await vi.waitFor(() => expect(replace).toHaveBeenCalled());
+    expect(importDraft).toHaveBeenCalledTimes(2);
+    expect((importDraft.mock.calls[1][1] as { importId?: string }).importId).toBe(first);
+  });
+
   it("success clears draft and replaces to lineup?from=try", async () => {
     importDraft.mockResolvedValue({ ok: true, data: { teamId: TEAM, gameId: GAME } });
     const d = lineupDraft();

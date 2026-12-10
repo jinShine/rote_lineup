@@ -60,6 +60,17 @@ describe("parseDraft", () => {
     const bad = { ...newDraft(), teams: { A: ["p1"], D: ["p2"] } };
     expect(parseDraft(JSON.stringify(bad))).toBeNull();
   });
+  it("parseDraft keeps a uuid importId and accepts older drafts without one", () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    expect(parseDraft(JSON.stringify({ ...newDraft(), importId: id }))?.importId).toBe(id);
+    const old = parseDraft(JSON.stringify(newDraft()));
+    expect(old).not.toBeNull();
+    expect(old).not.toHaveProperty("importId");
+    // uuid가 아니면 버리고 초안은 살린다
+    const bad = parseDraft(JSON.stringify({ ...newDraft(), importId: "x" }));
+    expect(bad).not.toBeNull();
+    expect(bad).not.toHaveProperty("importId");
+  });
 });
 
 describe("setup helpers", () => {
