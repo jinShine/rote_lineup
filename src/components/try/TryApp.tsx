@@ -9,7 +9,7 @@ import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { Sheet } from "@/components/ui/Sheet";
 import { logDraftOpened } from "@/lib/metrics";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
-import { newDraft, STEP_LABELS, withSetup, type DraftStep } from "@/lib/try/draft";
+import { lineupEdited, newDraft, sameSetup, STEP_LABELS, withSetup, type Draft, type DraftSetup, type DraftStep } from "@/lib/try/draft";
 import { claimDraftOpened, clearDraft, saveDraft, useDraft } from "@/lib/try/draftStore";
 import { TryDraw } from "./TryDraw";
 import { TryLineup } from "./TryLineup";
@@ -26,6 +26,8 @@ export function TryApp() {
   const [resetOpen, setResetOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  // 짜 둔 배치를 지우기 전 확인. 확인하면 next를 저장한다
+  const [discard, setDiscard] = useState<{ kind: "redraw" | "setup"; next: Draft } | null>(null);
 
   // 기기마다 처음 열 때 한 번만 기록한다(기다리지 않는다)
   useEffect(() => {
@@ -49,6 +51,17 @@ export function TryApp() {
   if (!draft || !step) return <PageSkeleton />;
 
   const goTo = (s: DraftStep) => saveDraft({ ...draft, step: s });
+
+  // 교체·포지션을 바꿔 둔 배치가 사라지는 변경은 확인을 받는다
+  const guard = (kind: "redraw" | "setup", next: Draft) => {
+    if (lineupEdited(draft)) setDiscard({ kind, next });
+    else saveDraft(next);
+  };
+  const changeSetup = (s: DraftSetup) => {
+    // 이미 고른 값을 다시 눌렀으면 아무것도 바꾸지 않는다(추첨·배치를 지우지 않는다)
+    if (sameSetup(s, draft.setup)) return;
+    guard("setup", withSetup(draft, s));
+  };
 
   const publish = async () => {
     setPublishing(true);
@@ -124,10 +137,10 @@ export function TryApp() {
         </ol>
 
         {step === "setup" && (
-          <TrySetup setup={draft.setup} onChange={(s) => saveDraft(withSetup(draft, s))} onNext={() => goTo("roster")} />
+          <TrySetup setup={draft.setup} onChange={changeSetup} onNext={() => goTo("roster")} />
         )}
-        {step === "roster" && <TryRoster draft={{ ...draft, step }} onChange={saveDraft} />}
-        {step === "draw" && <TryDraw draft={draft} onChange={saveDraft} />}
+        {step === "roster" && <TryRoster draft={{ ...draft, step }} onChange={saveDraft} onRedraw={(d) => guard("redraw", d)} />}
+        {step === "draw" && <TryDraw draft={draft} onChange={saveDraft} onRedraw={(d) => guard("redraw", d)} />}
         {step === "lineup" && <TryLineup draft={draft} onChange={saveDraft} onPublish={() => void publish()} publishing={publishing} />}
       </div>
 
@@ -139,6 +152,28 @@ export function TryApp() {
           </Button>
           <Button variant="primary" onClick={restart}>
             처음부터
+          </Button>
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={discard !== null}
+        onClose={() => setDiscard(null)}
+        title={discard?.kind === "setup" ? "설정을 바꿀까요?" : "다시 추첨할까요?"}
+      >
+        <p className="mb-4 break-keep text-[14px] text-sub">지금 짜 둔 배치가 사라져요</p>
+        <div className="flex gap-2">
+          <Button variant="secondary" className="w-2/5! shrink-0" onClick={() => setDiscard(null)}>
+            취소
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              if (discard) saveDraft(discard.next);
+              setDiscard(null);
+            }}
+          >
+            {discard?.kind === "setup" ? "바꾸기" : "다시 추첨"}
           </Button>
         </div>
       </Sheet>

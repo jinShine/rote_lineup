@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider } from "@/components/ui/Toast";
-import { DRAFT_KEY, drawDraft, newDraft, parseDraft, readRoster, withRoster, type Draft } from "@/lib/try/draft";
+import { DRAFT_KEY, drawDraft, newDraft, parseDraft, readRoster, swapInMatch, withRoster, type Draft } from "@/lib/try/draft";
 
 const logDraftOpened = vi.fn(() => Promise.resolve());
 vi.mock("@/lib/metrics", () => ({ logDraftOpened: () => logDraftOpened() }));
@@ -35,11 +35,19 @@ function seeded(seed: number) {
   };
 }
 
-function seedDraft(text: string, step: Draft["step"]) {
+function seedDraft(text: string, step: Draft["step"], edited = false) {
   const base = newDraft();
   const check = readRoster(text, base.setup.teamCount);
   if (!check.ok) throw new Error(check.message);
-  const d = { ...drawDraft(withRoster(base, text, check.players), seeded(7)), step };
+  let d: Draft = { ...drawDraft(withRoster(base, text, check.players), seeded(7)), step };
+  // 1Q에서 A팀 필드 선수와 벤치 선수를 바꿔 둔다(사용자가 손댄 배치)
+  if (edited) {
+    const teamA = new Set(d.teams!.A);
+    const slots = d.matches[0].slots;
+    const field = slots.find((x) => teamA.has(x.attendeeId) && x.role === "field")!;
+    const bench = slots.find((x) => teamA.has(x.attendeeId) && x.role === "bench")!;
+    d = swapInMatch(d, 0, field.attendeeId, bench.attendeeId);
+  }
   window.localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
   return d;
 }
@@ -190,12 +198,90 @@ describe("TryApp", () => {
     expect(within(sheet).getByText("짜 둔 명단과 배치가 지워져요")).toBeInTheDocument();
     // 취소하면 그대로
     await user.click(within(sheet).getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(stored()?.teams).not.toBeNull();
+    expect(stored()?.step).toBe("draw");
+    expect(document.querySelector('[aria-current="step"]')?.textContent).toContain("추첨");
 
     await user.click(screen.getByRole("button", { name: "처음부터" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "처음부터" }));
     expect(stored()).toEqual(newDraft());
     expect(document.querySelector('[aria-current="step"]')?.textContent).toContain("설정");
+  });
+
+  it("팀 추첨 with same names after a swap keeps the lineup", async () => {
+    const d = seedDraft(TWELVE, "lineup", true);
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: "명단" }));
+    expect(screen.getByRole("textbox", { name: "붙여넣기" })).toHaveValue(TWELVE);
+    await user.click(screen.getByRole("button", { name: "팀 추첨" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(stored()?.step).toBe("draw");
+    expect(stored()?.teams).toEqual(d.teams);
+    expect(stored()?.matches).toEqual(d.matches);
+  });
+
+  it("팀 추첨 with changed names after a swap asks before redrawing", async () => {
+    const d = seedDraft(TWELVE, "lineup", true);
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: "명단" }));
+    await user.type(screen.getByRole("textbox", { name: "붙여넣기" }), ", 新선수");
+    await user.click(screen.getByRole("button", { name: "팀 추첨" }));
+    const sheet = screen.getByRole("dialog", { name: "다시 추첨할까요?" });
+    expect(within(sheet).getByText("지금 짜 둔 배치가 사라져요")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(stored()?.matches).toEqual(d.matches);
+    expect(stored()?.step).toBe("roster");
+
+    await user.click(screen.getByRole("button", { name: "팀 추첨" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "다시 추첨" }));
+    expect(stored()?.step).toBe("draw");
+    expect(stored()?.players).toHaveLength(13);
+  });
+
+  it("다시 추첨 with an edited lineup asks first", async () => {
+    const d = seedDraft(TWELVE, "draw", true);
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: "↻ 다시 추첨" }));
+    const sheet = screen.getByRole("dialog", { name: "다시 추첨할까요?" });
+    await user.click(within(sheet).getByRole("button", { name: "취소" }));
+    expect(stored()?.matches).toEqual(d.matches);
+
+    await user.click(screen.getByRole("button", { name: "↻ 다시 추첨" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "다시 추첨" }));
+    expect(stored()?.matches).not.toEqual(d.matches);
+  });
+
+  it("re-clicking the selected setup option keeps teams and matches", async () => {
+    const d = seedDraft(TWELVE, "setup", true);
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: "풋살" }));
+    await user.click(screen.getByRole("button", { name: "2팀" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(stored()?.teams).toEqual(d.teams);
+    expect(stored()?.matches).toEqual(d.matches);
+  });
+
+  it("changing setup with an edited lineup asks 설정을 바꿀까요?", async () => {
+    const d = seedDraft(TWELVE, "setup", true);
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByRole("button", { name: "6대6" }));
+    const sheet = screen.getByRole("dialog", { name: "설정을 바꿀까요?" });
+    expect(within(sheet).getByText("지금 짜 둔 배치가 사라져요")).toBeInTheDocument();
+    await user.click(within(sheet).getByRole("button", { name: "취소" }));
+    expect(stored()?.setup.format).toBe(5);
+    expect(stored()?.matches).toEqual(d.matches);
+
+    await user.click(screen.getByRole("button", { name: "6대6" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "바꾸기" }));
+    expect(stored()?.setup.format).toBe(6);
+    expect(stored()?.teams).toBeNull();
   });
 
   it("PlayerActionSheet hides exclude when onExclude missing", () => {

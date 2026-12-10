@@ -1,6 +1,5 @@
 "use client";
 
-import type { ReactNode } from "react";
 import { FieldLabel, Seg, Stepper } from "@/components/game/SetupControls";
 import { Button } from "@/components/ui/Button";
 import { TeamBadge } from "@/components/ui/TeamBadge";
@@ -8,6 +7,7 @@ import { canUseHalf, FORMATS, type TeamCount } from "@/lib/game/formats";
 import { pairingAt, playCounts, recommendPeriods, TIME_RANGE, TIME_STEP } from "@/lib/game/periods";
 import { setPeriodMode, setSport, setTeamCount, type DraftSetup } from "@/lib/try/draft";
 import type { TeamLabel } from "@/lib/teamColors";
+import { BottomBar } from "./BottomBar";
 
 type Props = { setup: DraftSetup; onChange: (s: DraftSetup) => void; onNext: () => void };
 
@@ -93,14 +93,5 @@ export function TrySetup({ setup, onChange, onNext }: Props) {
         </Button>
       </BottomBar>
     </>
-  );
-}
-
-// 화면 아래 고정 CTA 줄(다른 화면과 같은 모양)
-export function BottomBar({ children }: { children: ReactNode }) {
-  return (
-    <div className="fixed inset-x-0 bottom-0 z-20 mx-auto flex w-full max-w-[430px] gap-2 bg-[linear-gradient(to_bottom,transparent,var(--color-bg)_22px)] px-[18px] pb-[max(26px,env(safe-area-inset-bottom))] pt-6">
-      {children}
-    </div>
   );
 }

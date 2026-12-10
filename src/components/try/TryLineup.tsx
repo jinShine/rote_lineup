@@ -12,7 +12,7 @@ import { isBigFormat } from "@/lib/game/formats";
 import { periodLabel } from "@/lib/game/periods";
 import { setPosInMatch, swapInMatch, type Draft } from "@/lib/try/draft";
 import type { TeamLabel } from "@/lib/teamColors";
-import { BottomBar } from "./TrySetup";
+import { BottomBar } from "./BottomBar";
 
 type Props = { draft: Draft; onChange: (d: Draft) => void; onPublish: () => void; publishing: boolean };
 

@@ -3,13 +3,18 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { splitNames } from "@/lib/names";
-import { drawDraft, readRoster, withRoster, type Draft } from "@/lib/try/draft";
-import { BottomBar } from "./TrySetup";
+import { drawDraft, readRoster, sameRoster, withRoster, type Draft } from "@/lib/try/draft";
+import { BottomBar } from "./BottomBar";
 
-type Props = { draft: Draft; onChange: (d: Draft) => void };
+type Props = {
+  draft: Draft;
+  onChange: (d: Draft) => void;
+  // 짜 둔 배치를 지우는 변경(부르는 쪽이 확인을 받는다)
+  onRedraw: (d: Draft) => void;
+};
 
 // 짜보기 2단계: 명단 붙여넣기. 기존 명단과 대조하지 않는다
-export function TryRoster({ draft, onChange }: Props) {
+export function TryRoster({ draft, onChange, onRedraw }: Props) {
   // 한글 조합 중에도 커서가 튀지 않게 입력값은 화면에서 들고, 바뀔 때마다 초안에도 저장한다
   const [text, setText] = useState(draft.rosterText);
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +32,12 @@ export function TryRoster({ draft, onChange }: Props) {
       setError(check.message);
       return;
     }
-    onChange(drawDraft(withRoster(draft, text, check.players)));
+    // 이름이 그대로면 다시 추첨하지 않고 지금 팀·배치로 간다
+    if (sameRoster(draft, check.players)) {
+      onChange({ ...draft, rosterText: text, step: "draw" });
+      return;
+    }
+    onRedraw(drawDraft(withRoster(draft, text, check.players)));
   };
 
   return (

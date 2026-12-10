@@ -180,14 +180,36 @@ export function drawDraft(d: Draft, rand: () => number = Math.random): Draft {
     setup.teamCount,
     rand,
   );
+  return { ...d, step: "draw", teams, matches: defaultMatches(setup, teams), current: 0 };
+}
+
+// 팀이 정해지면 쿼터·대진·기본 배치는 늘 같게 나온다(난수 없음)
+function defaultMatches(setup: DraftSetup, teams: Record<TeamLabel, string[]>): DraftMatch[] {
   const n = recommendPeriods(setup).n;
   const preset = PRESETS[setup.sport][setup.format];
   const pairs = Array.from({ length: n }, (_, i) => {
     const [home, away] = pairingAt(setup.teamCount, i);
     return { home, away };
   });
-  const matches = pairs.map((pair, i) => ({ ...pair, slots: matchDefaultSlots(teams, pairs.slice(0, i), pair, preset) }));
-  return { ...d, step: "draw", teams, matches, current: 0 };
+  return pairs.map((pair, i) => ({ ...pair, slots: matchDefaultSlots(teams, pairs.slice(0, i), pair, preset) }));
+}
+
+// 사용자가 배치를 바꿨는지(교체·포지션). 기본 배치 그대로면 다시 추첨해도 잃는 것이 없다
+export function lineupEdited(d: Draft): boolean {
+  if (!d.teams || d.matches.length === 0) return false;
+  return JSON.stringify(d.matches) !== JSON.stringify(defaultMatches(d.setup, d.teams));
+}
+
+// 이미 추첨한 명단과 같은 이름들인지(순서 무관)
+export function sameRoster(d: Draft, players: DraftPlayer[]): boolean {
+  if (!d.teams || players.length !== d.players.length) return false;
+  const a = players.map((p) => p.name).sort();
+  const b = d.players.map((p) => p.name).sort();
+  return a.every((n, i) => n === b[i]);
+}
+
+export function sameSetup(a: DraftSetup, b: DraftSetup): boolean {
+  return (Object.keys(a) as (keyof DraftSetup)[]).every((k) => a[k] === b[k]);
 }
 
 function mapMatch(d: Draft, index: number, fn: (slots: Slot[]) => Slot[]): Draft {
