@@ -9,20 +9,53 @@ export function fitSize(width: number, height: number, max = PHOTO_MAX_SIDE) {
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
+export type DecodedImage = { source: CanvasImageSource; width: number; height: number; release: () => void };
+
+// <img>로 디코드한다(createImageBitmap이 없거나 실패한 브라우저용). 실패해도 object URL은 반드시 해제한다
+function decodeWithImageElement(file: Blob): Promise<DecodedImage> {
+  const url = URL.createObjectURL(file);
+  const release = () => URL.revokeObjectURL(url);
+  return new Promise<DecodedImage>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve({ source: img, width: img.naturalWidth, height: img.naturalHeight, release });
+    img.onerror = () => {
+      release();
+      reject(new Error("decode_failed"));
+    };
+    img.src = url;
+  });
+}
+
+// 사진을 디코드한다: createImageBitmap(EXIF 회전 적용) → 실패하면 HTMLImageElement
+export async function decodeImage(file: Blob): Promise<DecodedImage> {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      return { source: bitmap, width: bitmap.width, height: bitmap.height, release: () => bitmap.close() };
+    } catch {
+      // 폴백으로 진행
+    }
+  }
+  return decodeWithImageElement(file);
+}
+
 // 브라우저 canvas로 긴 변 512px JPEG로 줄인다
 export async function resizeToJpeg(file: Blob, max = PHOTO_MAX_SIDE): Promise<Blob> {
-  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  const { width, height } = fitSize(bitmap.width, bitmap.height, max);
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("canvas_unavailable");
-  ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
-  if (!blob) throw new Error("encode_failed");
-  return blob;
+  const image = await decodeImage(file);
+  try {
+    const { width, height } = fitSize(image.width, image.height, max);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas_unavailable");
+    ctx.drawImage(image.source, 0, 0, width, height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (!blob) throw new Error("encode_failed");
+    return blob;
+  } finally {
+    image.release();
+  }
 }
 
 // 줄인 사진을 private 버킷에 올리고 photo_path를 갱신한다
