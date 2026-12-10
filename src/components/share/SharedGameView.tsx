@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { SharedLineup, type LineupNews } from "@/components/share/SharedLineup";
 import { sharedFromRpc, type SharedResult } from "@/lib/game/snapshot";
 import { snapshotDiff } from "@/lib/game/snapshot-diff";
-import { subscribePublished } from "@/lib/realtime";
+import { subscribeGame } from "@/lib/realtime";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
 // 다시 읽기 사이 최소 간격(ms). 신호가 몰려도(가짜 신호 포함) 이보다 자주 읽지 않는다
@@ -105,8 +105,8 @@ function useLiveShared(token: string, initial: SharedResult) {
       pump();
     };
 
-    const unsubscribe = subscribePublished(supabase, token, {
-      onSignal: (rev) => request(rev),
+    const unsubscribe = subscribeGame(supabase, token, {
+      onPublished: (rev) => request(rev),
       onSubscribed: () => {
         if (subscribedBefore.current) request(null);
         subscribedBefore.current = true;

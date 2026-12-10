@@ -23,28 +23,6 @@ export async function broadcastPublished(client: SupabaseClient, shareToken: str
   }
 }
 
-type Handlers = {
-  onSignal: (rev: number) => void;
-  // 구독이 (다시) 연결될 때마다. 끊긴 동안 놓친 게시를 따라잡는 데 쓴다
-  onSubscribed: () => void;
-};
-
-// 보기 화면에서 구독한다. 돌려준 함수로 구독을 끊는다
-export function subscribePublished(client: SupabaseClient, shareToken: string, { onSignal, onSubscribed }: Handlers): () => void {
-  const channel = client
-    .channel(gameChannelName(shareToken))
-    .on("broadcast", { event: PUBLISHED_EVENT }, (msg: { payload?: unknown }) => {
-      const rev = parsePublishedSignal(msg.payload);
-      if (rev !== null) onSignal(rev);
-    })
-    .subscribe((status) => {
-      if (status === "SUBSCRIBED") onSubscribed();
-    });
-  return () => {
-    void client.removeChannel(channel);
-  };
-}
-
 // 골 기록 즉시 반영. 골은 게시 없이 보기 링크에 바로 보인다(설계: 게시를 눌러야 하면 실패).
 // 같은 채널에서 "점수 바뀜" 신호만 보낸다(내용 없음). 받는 쪽이 점수를 다시 읽는다
 export const SCORED_EVENT = "scored";
@@ -59,20 +37,30 @@ export async function broadcastScored(client: SupabaseClient, shareToken: string
   }
 }
 
-type ScoredHandlers = {
-  onSignal: () => void;
-  // 구독이 (다시) 연결될 때마다. 끊긴 동안 놓친 골을 따라잡는 데 쓴다
+type GameHandlers = {
+  // "게시됨" 신호(게시 리비전). 모양이 틀린 신호는 버린다
+  onPublished?: (rev: number) => void;
+  // "점수 바뀜" 신호
+  onScored?: () => void;
+  // 구독이 (다시) 연결될 때마다. 끊긴 동안 놓친 게시·골을 따라잡는 데 쓴다
   onSubscribed: () => void;
 };
 
-// 득점·보기 화면에서 구독한다. 돌려준 함수로 구독을 끊는다
-export function subscribeScored(client: SupabaseClient, shareToken: string, { onSignal, onSubscribed }: ScoredHandlers): () => void {
-  const channel = client
-    .channel(gameChannelName(shareToken))
-    .on("broadcast", { event: SCORED_EVENT }, () => onSignal())
-    .subscribe((status) => {
-      if (status === "SUBSCRIBED") onSubscribed();
+// 보기·득점 화면에서 game:{share_token} 채널을 구독한다. 돌려준 함수로 구독을 끊는다.
+// 한 클라이언트에서 같은 토픽의 채널은 하나뿐이라(channel()이 기존 채널을 돌려준다) 두 신호를 한 채널에 함께 단다.
+// 따로 구독하면 나중 구독의 상태 콜백이 붙지 않고, 먼저 끊는 쪽이 다른 구독까지 끊는다
+export function subscribeGame(client: SupabaseClient, shareToken: string, { onPublished, onScored, onSubscribed }: GameHandlers): () => void {
+  let channel = client.channel(gameChannelName(shareToken));
+  if (onPublished) {
+    channel = channel.on("broadcast", { event: PUBLISHED_EVENT }, (msg: { payload?: unknown }) => {
+      const rev = parsePublishedSignal(msg.payload);
+      if (rev !== null) onPublished(rev);
     });
+  }
+  if (onScored) channel = channel.on("broadcast", { event: SCORED_EVENT }, () => onScored());
+  channel.subscribe((status) => {
+    if (status === "SUBSCRIBED") onSubscribed();
+  });
   return () => {
     void client.removeChannel(channel);
   };
