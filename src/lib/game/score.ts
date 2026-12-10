@@ -115,9 +115,10 @@ export function summaryText({ teamName, startsAt, periodMode, teams, matches, sh
   const scorers = topScorers(matches.flatMap((m) => m.goals), 3);
   if (scorers.length > 0) lines.push(`⚽ 득점 ${scorers.map((s) => `${s.name} ${s.goals}`).join(", ")}`);
   if (shareUrl) lines.push("", `자세히 보기 ${shareUrl}`);
-  // 🏆·⚽ 줄이 모두 없으면 빈 줄이 겹치므로 끝의 빈 줄을 정리한다
-  while (lines[lines.length - 1] === "") lines.pop();
-  return lines.join("\n");
+  // 🏆·⚽ 줄이 모두 없으면 빈 줄이 겹친다: 이어진 빈 줄은 하나로, 끝의 빈 줄은 뺀다
+  const out = lines.filter((line, i) => line !== "" || lines[i - 1] !== "");
+  while (out[out.length - 1] === "") out.pop();
+  return out.join("\n");
 }
 
 export function ago(iso: string, now: Date): string {

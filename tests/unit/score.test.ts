@@ -147,6 +147,9 @@ describe("summaryText", () => {
     const text = summaryText({ ...base, matches: [m("A", "B")] });
     expect(text).not.toContain("🏆");
     expect(text).not.toContain("득점");
+    // 기록·득점자가 없고 링크만 있어도 빈 줄이 두 번 이어지지 않는다
+    expect(text).not.toContain("\n\n\n");
+    expect(text.split("\n")).toEqual(["⚽ FC 수요일 · 12/12 (토)", "", "1Q A팀 vs B팀 · 기록 없음", "", "자세히 보기 https://rote.app/s/tok"]);
   });
   it("uses half labels", () => {
     const text = summaryText({ ...base, periodMode: "half", matches: [m("A", "B", [g("A")]), m("A", "B")], shareUrl: null });
