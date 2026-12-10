@@ -43,6 +43,8 @@ export async function decodeImage(file: Blob): Promise<DecodedImage> {
 export async function resizeToJpeg(file: Blob, max = PHOTO_MAX_SIDE): Promise<Blob> {
   const image = await decodeImage(file);
   try {
+    // 크기 0으로 디코드되면(깨진 파일) 1x1 빈 사진을 만들지 않고 실패로 돌린다
+    if (!(image.width > 0) || !(image.height > 0)) throw new Error("decode_failed");
     const { width, height } = fitSize(image.width, image.height, max);
     const canvas = document.createElement("canvas");
     canvas.width = width;

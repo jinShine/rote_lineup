@@ -18,10 +18,10 @@ describe("resizeToJpeg", () => {
   const file = new Blob(["x"], { type: "image/png" });
 
   // onload/onerror를 비동기로 호출하는 가짜 Image
-  function stubImage(ok: boolean) {
+  function stubImage(ok: boolean, size = { width: 2048, height: 1024 }) {
     class FakeImage {
-      naturalWidth = 2048;
-      naturalHeight = 1024;
+      naturalWidth = size.width;
+      naturalHeight = size.height;
       onload: (() => void) | null = null;
       onerror: (() => void) | null = null;
       set src(_: string) {
@@ -78,5 +78,18 @@ describe("resizeToJpeg", () => {
     stubImage(false);
     await expect(resizeToJpeg(file)).rejects.toThrow("decode_failed");
     expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it("resizeToJpeg rejects decode_failed when the decoded image has no size", async () => {
+    const close = vi.fn();
+    vi.stubGlobal("createImageBitmap", vi.fn().mockResolvedValue({ width: 0, height: 1024, close }));
+    await expect(resizeToJpeg(file)).rejects.toThrow("decode_failed");
+    expect(close).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal("createImageBitmap", undefined);
+    stubImage(true, { width: 2048, height: 0 });
+    await expect(resizeToJpeg(file)).rejects.toThrow("decode_failed");
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+    expect(drawImage).not.toHaveBeenCalled();
   });
 });
