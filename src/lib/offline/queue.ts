@@ -1,5 +1,6 @@
 import type { Slot } from "@/lib/game/placements";
 import { isStale, type Versioned } from "@/lib/game/lineupVersions";
+import type { QueuedGoal } from "@/lib/offline/goalQueue";
 
 // 저장 큐(스펙 §9.10). 현장에서 연결이 끊겨도 라인업 저장(save_slots)을 잃지 않도록 큐에 두고 차례로 보낸다.
 // - 작업마다 client_op_id를 붙인다. 서버는 이미 반영한 id를 다시 받으면 아무것도 하지 않고 성공으로 돌려준다.
@@ -25,9 +26,12 @@ export type QueuedSave = {
   sent: boolean;
 };
 
-export interface QueueStore {
-  load(gameId: string): Promise<QueuedSave[]>;
-  put(op: QueuedSave): Promise<void>;
+// 저장소에 넣는 작업의 공통 모양(키는 clientOpId, 경기별로 불러온다)
+export type QueuedOp = { clientOpId: string; gameId: string };
+
+export interface QueueStore<T extends QueuedOp = QueuedSave> {
+  load(gameId: string): Promise<T[]>;
+  put(op: T): Promise<void>;
   remove(clientOpId: string): Promise<void>;
 }
 
@@ -264,8 +268,8 @@ export class SaveQueue {
 
 // ───────── 저장소 ─────────
 
-export function memoryStore(): QueueStore {
-  const map = new Map<string, QueuedSave>();
+export function memoryStore<T extends QueuedOp = QueuedSave>(): QueueStore<T> {
+  const map = new Map<string, T>();
   return {
     load: async (gameId) => [...map.values()].filter((op) => op.gameId === gameId).map((op) => structuredClone(op)),
     put: async (op) => {
@@ -278,32 +282,49 @@ export function memoryStore(): QueueStore {
 }
 
 const DB_NAME = "rote-offline";
-const STORE = "saves";
+// v1: saves(라인업 저장). v2: goals(골 기록) 추가
+const DB_VERSION = 2;
+const STORES = ["saves", "goals"] as const;
+type StoreName = (typeof STORES)[number];
 
-function idbStore(factory: IDBFactory): QueueStore {
-  let db: Promise<IDBDatabase> | null = null;
-  const open = () =>
-    (db ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const req = factory.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore(STORE, { keyPath: "clientOpId" }).createIndex("gameId", "gameId");
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-      req.onblocked = () => reject(new Error("blocked"));
-    }));
-  const run = async <T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> => {
-    const d = await open();
-    return new Promise<T>((resolve, reject) => {
-      const tx = d.transaction(STORE, mode);
-      const req = fn(tx.objectStore(STORE));
+// 한 DB를 저장소들이 같이 연다. 옛 버전에서 올라오면 없는 저장소만 만든다(있던 saves의 대기 작업은 그대로)
+let idb: { factory: IDBFactory; db: Promise<IDBDatabase> } | null = null;
+function openDb(factory: IDBFactory): Promise<IDBDatabase> {
+  if (idb?.factory === factory) return idb.db;
+  const db = new Promise<IDBDatabase>((resolve, reject) => {
+    const req = factory.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      for (const name of STORES) {
+        if (!req.result.objectStoreNames.contains(name)) {
+          req.result.createObjectStore(name, { keyPath: "clientOpId" }).createIndex("gameId", "gameId");
+        }
+      }
+    };
+    req.onsuccess = () => {
+      // 다른 탭이 더 새 버전으로 올리려 하면 닫아 막지 않는다(이 탭은 다음 쓰기에서 실패해 메모리로 바뀐다)
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
+    req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("blocked"));
+  });
+  idb = { factory, db };
+  return db;
+}
+
+function idbStore<T extends QueuedOp>(factory: IDBFactory, store: StoreName): QueueStore<T> {
+  const run = async <R>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<R>): Promise<R> => {
+    const d = await openDb(factory);
+    return new Promise<R>((resolve, reject) => {
+      const tx = d.transaction(store, mode);
+      const req = fn(tx.objectStore(store));
       tx.oncomplete = () => resolve(req.result);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error);
     });
   };
   return {
-    load: (gameId) => run("readonly", (s) => s.index("gameId").getAll(gameId) as IDBRequest<QueuedSave[]>),
+    load: (gameId) => run("readonly", (s) => s.index("gameId").getAll(gameId) as IDBRequest<T[]>),
     put: async (op) => {
       await run("readwrite", (s) => s.put(op));
     },
@@ -317,9 +338,12 @@ function idbStore(factory: IDBFactory): QueueStore {
 // 바꾼 뒤에도 삭제는 옛 저장소에 한 번 더 해 본다: 이 큐가 끝낸 작업만 지워, 다시 열 때 또 보내지 않게 한다.
 // 옛 저장소를 통째로 비우지 않는다(다른 경기·다른 탭의 대기 작업이 있다). 지우지 못하면 그대로 둔다
 // (서버가 client_op_id로 한 번만 반영한다)
-export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryStore()): QueueStore {
+export function guardedStore<T extends QueuedOp = QueuedSave>(
+  primary: QueueStore<T>,
+  fallback: QueueStore<T> = memoryStore<T>(),
+): QueueStore<T> {
   let broken = false;
-  const call = async <T>(f: (s: QueueStore) => Promise<T>): Promise<T> => {
+  const call = async <R>(f: (s: QueueStore<T>) => Promise<R>): Promise<R> => {
     if (!broken) {
       try {
         return await f(primary);
@@ -341,22 +365,35 @@ export function guardedStore(primary: QueueStore, fallback: QueueStore = memoryS
 }
 
 let shared: QueueStore | null = null;
+let sharedGoals: QueueStore<QueuedGoal> | null = null;
+
+function idbFactory(): IDBFactory | undefined {
+  try {
+    return typeof window === "undefined" ? undefined : window.indexedDB;
+  } catch {
+    // 일부 인앱 브라우저는 indexedDB에 접근하기만 해도 던진다
+    return undefined;
+  }
+}
+
+function openStore<T extends QueuedOp>(name: StoreName): QueueStore<T> {
+  const factory = idbFactory();
+  return factory ? guardedStore(idbStore<T>(factory, name)) : memoryStore<T>();
+}
 
 // 화면들이 같이 쓰는 저장소. 서버 렌더·IndexedDB가 없는 환경은 메모리(같은 탭 안에서만 남는다)
 export function openQueueStore(): QueueStore {
-  if (shared) return shared;
-  let factory: IDBFactory | undefined;
-  try {
-    factory = typeof window === "undefined" ? undefined : window.indexedDB;
-  } catch {
-    // 일부 인앱 브라우저는 indexedDB에 접근하기만 해도 던진다
-    factory = undefined;
-  }
-  shared = factory ? guardedStore(idbStore(factory)) : memoryStore();
-  return shared;
+  return (shared ??= openStore<QueuedSave>("saves"));
+}
+
+// 골 기록 큐의 저장소(같은 DB의 goals). 라인업 저장과 따로 둔다
+export function openGoalStore(): QueueStore<QueuedGoal> {
+  return (sharedGoals ??= openStore<QueuedGoal>("goals"));
 }
 
 // 테스트에서 같은 탭(메모리 저장소)을 테스트마다 비운다
 export function resetQueueStoreForTests() {
   shared = null;
+  sharedGoals = null;
+  idb = null;
 }

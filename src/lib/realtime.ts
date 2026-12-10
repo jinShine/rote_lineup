@@ -44,3 +44,36 @@ export function subscribePublished(client: SupabaseClient, shareToken: string, {
     void client.removeChannel(channel);
   };
 }
+
+// 골 기록 즉시 반영. 골은 게시 없이 보기 링크에 바로 보인다(설계: 게시를 눌러야 하면 실패).
+// 같은 채널에서 "점수 바뀜" 신호만 보낸다(내용 없음). 받는 쪽이 점수를 다시 읽는다
+export const SCORED_EVENT = "scored";
+
+// 서버(골 action)에서 보낸다. 실패는 호출한 쪽이 로그만 남긴다
+export async function broadcastScored(client: SupabaseClient, shareToken: string): Promise<void> {
+  const channel = client.channel(gameChannelName(shareToken));
+  try {
+    await channel.httpSend(SCORED_EVENT, {}, { timeout: 3000 });
+  } finally {
+    await client.removeChannel(channel);
+  }
+}
+
+type ScoredHandlers = {
+  onSignal: () => void;
+  // 구독이 (다시) 연결될 때마다. 끊긴 동안 놓친 골을 따라잡는 데 쓴다
+  onSubscribed: () => void;
+};
+
+// 득점·보기 화면에서 구독한다. 돌려준 함수로 구독을 끊는다
+export function subscribeScored(client: SupabaseClient, shareToken: string, { onSignal, onSubscribed }: ScoredHandlers): () => void {
+  const channel = client
+    .channel(gameChannelName(shareToken))
+    .on("broadcast", { event: SCORED_EVENT }, () => onSignal())
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") onSubscribed();
+    });
+  return () => {
+    void client.removeChannel(channel);
+  };
+}
