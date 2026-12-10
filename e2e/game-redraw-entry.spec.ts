@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { addGoalAs, createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { excludeAttendees, readGoals, seedAttendees, seedPlayers } from "./helpers/db";
+import { addGoalAs, createGameAs, createTeamAs, drawGameAs, publishAs } from "./helpers/game";
+import { excludeAttendees, readGoals, readShareToken, seedAttendees, seedPlayers } from "./helpers/db";
 
 const FOUR = ["김민수", "이준호", "박서진", "최유리"];
 
@@ -92,12 +92,21 @@ test("추첨 뒤 제외로 참석자가 최소 인원보다 적어져도 추첨 
   await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
 });
 
-test("골이 있는 경기 다시 추첨 → \"기록된 득점 2개가 지워져요\" → 진행 후 readGoals 비어 있음", async ({ page }) => {
+test("골이 있는 경기 다시 추첨 → \"기록된 득점 2개가 지워져요\" → 진행 후 readGoals 비어 있고 열린 보기 링크 점수도 사라진다", async ({ page, browser }) => {
   const { teamId, gameId } = await setup("다시 추첨 골 FC");
   await drawGameAs("owner", gameId);
+  await publishAs("owner", gameId);
   await addGoalAs("owner", gameId, { order: 0, side: "A", scorer: null });
   await addGoalAs("owner", gameId, { order: 0, side: "B", scorer: null });
   expect(await readGoals(gameId)).toHaveLength(2);
+
+  // 로그인하지 않은 보기 화면을 열어 둔다: 1Q 칩에 1:1
+  const anon = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const view = await anon.newPage();
+  const base = test.info().project.use.baseURL ?? "http://localhost:3000";
+  await view.goto(`${base}/s/${await readShareToken(gameId)}`);
+  const chip1 = view.getByRole("navigation", { name: "쿼터 목록" }).getByRole("button", { name: /^1Q/ });
+  await expect(chip1).toContainText("1:1");
 
   await loginAs(page, "owner");
   await page.goto(`/t/${teamId}/g/${gameId}/draw`);
@@ -110,4 +119,7 @@ test("골이 있는 경기 다시 추첨 → \"기록된 득점 2개가 지워�
   await page.getByRole("button", { name: "라인업 짜기" }).click();
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup?from=draw`);
   await expect.poll(() => readGoals(gameId)).toEqual([]);
+  // 다시 추첨이 "점수 바뀜" 신호를 보낸다: 보기 화면이 새로고침 없이 지워진 골을 뺀다
+  await expect(chip1).not.toContainText(":");
+  await anon.close();
 });

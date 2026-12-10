@@ -3,23 +3,11 @@
 import { createServerSupabase } from "@/lib/supabase/server";
 import { rpcReason, type ActionResult } from "@/lib/action-result";
 import { UUID_RE } from "@/lib/validate";
-import { broadcastScored } from "@/lib/realtime";
+import { signalScored } from "./score-signal";
 
 type Supa = Awaited<ReturnType<typeof createServerSupabase>>;
 
 const isUuid = (v: unknown): v is string => typeof v === "string" && UUID_RE.test(v);
-
-// 열려 있는 보기 링크·득점 화면에 "점수 바뀜" 신호를 보낸다. 링크가 닫혀 있어도 보낸다(받는 쪽이 닫힘을 그린다).
-// 못 보내도 기록은 성공이다: 받는 쪽은 다시 연결·다시 보일 때 따라잡는다
-async function signalScored(supabase: Supa, gameId: string | null | undefined) {
-  if (!gameId) return;
-  try {
-    const { data: game } = await supabase.from("games").select("share_token").eq("id", gameId).maybeSingle();
-    if (game?.share_token) await broadcastScored(supabase, game.share_token);
-  } catch (e) {
-    console.error("score broadcast failed", e);
-  }
-}
 
 async function gameOfMatch(supabase: Supa, matchId: string) {
   const { data } = await supabase.from("matches").select("game_id").eq("id", matchId).maybeSingle();

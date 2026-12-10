@@ -11,6 +11,7 @@ import type { TeamLabel } from "@/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_RANGE } from "@/lib/game/periods";
 import { checkBundles, previewBundle } from "@/lib/game/bundles";
 import { broadcastPublished } from "@/lib/realtime";
+import { signalScored } from "./score-signal";
 import type { Stale, Versioned } from "@/lib/game/lineupVersions";
 
 export type GameSetupInput = {
@@ -256,6 +257,8 @@ export async function commitDraw(gameId: string, teams: Record<TeamLabel, string
   const { assign, slots } = buildDrawPayload(clean, drawMatches, preset);
   const { error } = await supabase.rpc("apply_draw", { p_game: gameId, p_assign: assign, p_slots: slots });
   if (error) return fail(rpcReason(error));
+  // 다시 추첨은 골·무승부 표시를 지운다: 열린 보기 링크·득점 화면이 점수를 다시 읽게 한다
+  await signalScored(supabase, gameId);
   return { ok: true, data: undefined };
 }
 
@@ -265,6 +268,8 @@ export async function clearDraw(gameId: string): Promise<ActionResult> {
   const supabase = await createServerSupabase();
   const { error } = await supabase.rpc("clear_draw", { p_game: gameId });
   if (error) return { ok: false, reason: rpcReason(error) };
+  // 추첨 되돌리기도 골·무승부 표시를 지운다
+  await signalScored(supabase, gameId);
   return { ok: true, data: undefined };
 }
 
@@ -479,6 +484,8 @@ export async function deleteMatch(matchId: string, gameVersion: number): Promise
     // 기다리는 동안 쿼터가 지워졌으면 경기를 모른다: version 없이 알린다
     return m ? staleOf(supabase, { game: m.game_id }) : STALE_UNKNOWN;
   }
+  // 지운 쿼터의 골도 함께 지워졌다(FK cascade)
+  await signalScored(supabase, m?.game_id);
   return { ok: true, data: { draftRev: await readDraftRev(supabase, m?.game_id), gameVersion: gameVersion + 1 } };
 }
 
