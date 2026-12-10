@@ -17,6 +17,11 @@ describe("reasonCopy", () => {
     expect(reasonCopy("invalid_player")).toBe("보관된 팀원이 있어요. 새로고침 후 다시 시도해주세요");
   });
 
+  it("explains a failed draft import", () => {
+    expect(reasonCopy("invalid_draft")).toBe("짜 둔 라인업을 불러오지 못했어요. 처음부터 다시 짜주세요");
+    expect(reasonCopy("name_taken")).toBe("이미 같은 이름이 있어요. 구분할 이름을 붙여주세요");
+  });
+
   it("falls back for unknown codes, honoring ctx.fallback", () => {
     expect(reasonCopy("nope")).toBe("잠시 후 다시 시도해주세요");
     expect(reasonCopy("nope", { fallback: "저장하지 못했어요. 잠시 후 다시 시도해주세요." })).toBe(

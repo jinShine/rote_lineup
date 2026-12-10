@@ -9,6 +9,7 @@ import { Header } from "@/components/ui/Header";
 import { Sheet } from "@/components/ui/Sheet";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
+import { LinkShareSheet } from "@/components/share/LinkShareSheet";
 import { Pitch, type PitchToken } from "@/components/game/Pitch";
 import { ExcludeSheet } from "@/components/game/ExcludeSheet";
 import { MatchOrderSheet } from "@/components/game/MatchOrderSheet";
@@ -57,6 +58,8 @@ type Props = {
   recorded: string[];
   // 쿼터별 유효 골 수(골이 없는 쿼터는 빠진다)
   goalCounts: Record<string, number>;
+  // 짜보기 초안으로 방금 모임을 만들고 게시했을 때(?from=try): 보기 링크 시트를 한 번 연다
+  imported?: { shareToken: string };
 };
 
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
@@ -167,6 +170,18 @@ export function LineupEditor(props: Props) {
   useEffect(() => () => {
     if (shareTimer.current) clearTimeout(shareTimer.current);
   }, []);
+  // 짜보기에서 막 게시했으면 마운트 때 한 번 토스트 + 보기 링크 시트. 쿼리를 지워 새로고침해도 다시 열리지 않는다
+  const [importedUrl, setImportedUrl] = useState<string | null>(null);
+  const importedShown = useRef(false);
+  const importedToken = props.imported?.shareToken;
+  useEffect(() => {
+    if (!importedToken || importedShown.current) return;
+    importedShown.current = true;
+    toast("모임을 만들고 게시했어요");
+    // location은 마운트 뒤에만 읽을 수 있다
+    setImportedUrl(`${location.origin}/s/${importedToken}`);
+    window.history.replaceState(null, "", location.pathname);
+  }, [importedToken, toast]);
   const hintDismissed = useLineupHintDismissed();
   const versions = useLineupVersions(props.gameVersion, props.matchVersions);
 
@@ -844,6 +859,15 @@ export function LineupEditor(props: Props) {
           </Button>
         </div>
       </Sheet>
+
+      {importedUrl && (
+        <LinkShareSheet
+          title="보기 링크"
+          description="단톡방에 올리면 누구나 로그인 없이 라인업을 볼 수 있어요."
+          url={importedUrl}
+          onClose={() => setImportedUrl(null)}
+        />
+      )}
 
       {orderOpen && (
         <MatchOrderSheet

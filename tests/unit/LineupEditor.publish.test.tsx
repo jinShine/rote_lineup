@@ -94,6 +94,32 @@ describe("LineupEditor 게시", () => {
     );
     expect(screen.getByText("✓ 최신 라인업이 게시됐어요")).toBeInTheDocument();
   });
+
+  it("imported prop toasts 모임을 만들고 게시했어요 and opens 보기 링크 sheet once", async () => {
+    window.history.replaceState(null, "", "/t/t1/g/g1/lineup?from=try");
+    const replaceState = vi.spyOn(window.history, "replaceState");
+    const { rerender } = renderEditor({ publishedRev: 4, everPublished: true, imported: { shareToken: "tok123" } });
+    expect(await screen.findByText("모임을 만들고 게시했어요")).toBeInTheDocument();
+    const sheet = screen.getByRole("dialog", { name: "보기 링크" });
+    expect(sheet).toHaveTextContent("단톡방에 올리면 누구나 로그인 없이 라인업을 볼 수 있어요.");
+    expect(screen.getByLabelText("링크 주소")).toHaveValue(`${window.location.origin}/s/tok123`);
+    // 새로고침해도 다시 열리지 않게 쿼리를 지운다
+    expect(replaceState).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe("");
+    expect(window.location.pathname).toBe("/t/t1/g/g1/lineup");
+
+    // 닫고 다시 렌더해도 다시 열리지 않는다
+    await userEvent.setup().keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "보기 링크" })).not.toBeInTheDocument());
+    rerender(
+      <ToastProvider>
+        <LineupEditor {...base} publishedRev={4} everPublished imported={{ shareToken: "tok123" }} />
+      </ToastProvider>,
+    );
+    expect(screen.queryByRole("dialog", { name: "보기 링크" })).not.toBeInTheDocument();
+    expect(screen.getAllByText("모임을 만들고 게시했어요")).toHaveLength(1);
+    replaceState.mockRestore();
+  });
 });
 
 describe("LineupEditor 게시: 저장되지 않은 편집", () => {

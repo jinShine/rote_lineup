@@ -30,6 +30,8 @@ const COPY: Record<string, string | ((ctx: Ctx) => string | undefined)> = {
   invalid_side: "팀이 바뀌었어요. 새로고침 후 다시 기록해주세요",
   invalid_scorer: "선수 명단이 바뀌었어요. 다시 골라주세요",
   has_goals: "득점 기록이 있어 무승부로 표시할 수 없어요",
+  invalid_draft: "짜 둔 라인업을 불러오지 못했어요. 처음부터 다시 짜주세요",
+  name_taken: "이미 같은 이름이 있어요. 구분할 이름을 붙여주세요",
 };
 
 export const REASON_CODES = Object.keys(COPY);

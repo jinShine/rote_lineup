@@ -28,7 +28,10 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
   await connection();
   const { teamId, gameId } = await params;
   // 추첨 화면에서 들어왔을 때만 뒤로가기가 추첨으로 간다. 홈·공유 화면 등에서 왔으면 팀 홈으로
-  const fromDraw = (await searchParams).from === "draw";
+  const { from } = await searchParams;
+  const fromDraw = from === "draw";
+  // 짜보기 초안으로 막 게시했으면 보기 링크 시트를 연다(뒤로가기는 팀 홈)
+  const fromTry = from === "try";
   const me = await getMembership(teamId);
   if (!me) redirect("/");
   if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
@@ -36,7 +39,7 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
   const supabase = await createServerSupabase();
   const { data: game } = await supabase
     .from("games")
-    .select("id, sport, period_mode, format, quarter_minutes, draft_rev, version, published_rev, published_at")
+    .select("id, sport, period_mode, format, quarter_minutes, draft_rev, version, published_rev, published_at, share_token")
     .eq("id", gameId)
     .eq("team_id", teamId)
     .maybeSingle();
@@ -128,6 +131,7 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
       scoreHref={`/t/${teamId}/g/${gameId}/score`}
       recorded={recorded}
       goalCounts={goalCounts}
+      imported={fromTry ? { shareToken: game.share_token } : undefined}
     />
   );
 }

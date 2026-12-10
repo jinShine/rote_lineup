@@ -332,3 +332,22 @@ export async function archivePlayers(teamId: string, names: string[]) {
     .in("display_name", names);
   if (error) throw error;
 }
+
+// 테스트 전용: 경기의 지표 이벤트 이름(기록 순)
+export async function readEvents(gameId: string): Promise<string[]> {
+  const { data, error } = await admin()
+    .from("events")
+    .select("name")
+    .eq("game_id", gameId)
+    .order("created_at")
+    .order("id");
+  if (error) throw error;
+  return (data ?? []).map((e) => e.name);
+}
+
+// 테스트 전용: 모임 이름
+export async function readTeamName(teamId: string): Promise<string> {
+  const { data, error } = await admin().from("teams").select("name").eq("id", teamId).single();
+  if (error) throw error;
+  return data.name;
+}
