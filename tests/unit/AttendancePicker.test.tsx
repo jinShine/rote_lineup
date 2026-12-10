@@ -734,3 +734,85 @@ describe("AttendancePicker 게스트 '같이 온 사람'", () => {
     expect(screen.queryByText(/^묶음 1/)).toBeNull();
   });
 });
+
+// 다음 경기 만들기(§9.9): 지난 경기 참석자를 미리 골라 두고(저장하지 않음) 한 번에 확정한다
+describe("AttendancePicker 미리 고름", () => {
+  const players = [player("p1", "김민수"), player("p2", "이준호"), player("p3", "홍길동"), player("p4", "박지성")];
+  const row = (name: string) => screen.getByRole("checkbox", { name: new RegExp(name) });
+
+  it("suggested players appear checked but unsaved", () => {
+    setup({ players, suggested: ["p1", "p2", "p3"] });
+    expect(screen.getByText("지난 경기 참석자를 미리 골라 뒀어요 · 확인해 주세요")).toBeInTheDocument();
+    expect(row("김민수")).toHaveAttribute("aria-checked", "true");
+    expect(row("박지성")).toHaveAttribute("aria-checked", "false");
+    expect(within(row("김민수")).getByText("미리 고름")).toBeInTheDocument();
+    expect(within(row("박지성")).queryByText("미리 고름")).toBeNull();
+    expect(screen.getByRole("button", { name: "3명 참석 확정" })).toBeInTheDocument();
+    expect(addAttendees).not.toHaveBeenCalled();
+    // 저장 전이라 인원에 세지 않는다
+    expect(summary()).toBe("0명");
+  });
+
+  it("tapping suggested only unchecks locally", async () => {
+    const user = setup({ players, suggested: ["p1", "p2", "p3"] });
+    await user.click(row("이준호"));
+    expect(row("이준호")).toHaveAttribute("aria-checked", "false");
+    expect(within(row("이준호")).queryByText("미리 고름")).toBeNull();
+    expect(screen.getByRole("button", { name: "2명 참석 확정" })).toBeInTheDocument();
+    expect(addAttendees).not.toHaveBeenCalled();
+    expect(removeAttendee).not.toHaveBeenCalled();
+  });
+
+  it("confirm saves all suggested once", async () => {
+    addAttendees.mockResolvedValue({
+      ok: true,
+      data: {
+        added: [
+          { id: "a1", playerId: "p1", tempName: null, name: "김민수" },
+          { id: "a3", playerId: "p3", tempName: null, name: "홍길동" },
+        ],
+      },
+    });
+    const user = setup({ players, suggested: ["p1", "p2", "p3"] });
+    await user.click(row("이준호"));
+    await user.click(screen.getByRole("button", { name: "2명 참석 확정" }));
+    expect(addAttendees).toHaveBeenCalledTimes(1);
+    expect(addAttendees).toHaveBeenCalledWith("g1", ["p1", "p3"], []);
+    await waitFor(() => expect(summary()).toMatch(/^2명/));
+    expect(screen.queryByText("미리 고름")).toBeNull();
+    expect(screen.queryByText("지난 경기 참석자를 미리 골라 뒀어요 · 확인해 주세요")).toBeNull();
+    expect(row("김민수")).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("확정에 실패하면 미리 고름이 그대로 남는다", async () => {
+    addAttendees.mockResolvedValue({ ok: false, reason: "unknown" });
+    const user = setup({ players, suggested: ["p1", "p2"] });
+    await user.click(screen.getByRole("button", { name: "2명 참석 확정" }));
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "2명 참석 확정" })).toBeInTheDocument();
+    expect(within(row("김민수")).getByText("미리 고름")).toBeInTheDocument();
+  });
+
+  it("미리 고르는 중에 안 고른 팀원을 누르면 저장하지 않고 미리 고름에 더한다", async () => {
+    const user = setup({ players, suggested: ["p1"] });
+    await user.click(row("박지성"));
+    expect(addAttendees).not.toHaveBeenCalled();
+    expect(row("박지성")).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("button", { name: "2명 참석 확정" })).toBeInTheDocument();
+  });
+
+  it("서버 리비전이 바뀌면 미리 고름을 버린다", () => {
+    const props = { teamId: "t1", gameId: "g1", format: 5, teamCount: 2, players, attendees: [], drawn: false, suggested: ["p1"] };
+    const { rerender } = render(<AttendancePicker {...props} serverRev={0} />);
+    expect(screen.getByText("미리 고름")).toBeInTheDocument();
+    rerender(<AttendancePicker {...props} serverRev={1} />);
+    expect(screen.queryByText("미리 고름")).toBeNull();
+    expect(row("김민수")).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("이미 참석자가 있으면 미리 고르지 않는다", () => {
+    setup({ players, attendees: [{ id: "a4", playerId: "p4", tempName: null, name: "박지성" }], suggested: ["p1"] });
+    expect(screen.queryByText("미리 고름")).toBeNull();
+    expect(row("김민수")).toHaveAttribute("aria-checked", "false");
+  });
+});

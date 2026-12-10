@@ -61,6 +61,8 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
   const upcoming: GameListItem[] = upcomingRows ?? [];
   const past: GameListItem[] = (pastRows ?? []).slice(0, PAST_ON_HOME);
   const morePast = (pastRows ?? []).length > PAST_ON_HOME;
+  // 다음 경기 만들기(§9.9)는 가장 늦게 시작하는 경기 카드 바로 아래에 둔다
+  const latestId = (upcoming.at(-1) ?? past[0])?.id;
 
   const sport = SPORT_LABEL[team.default_sport as keyof typeof SPORT_LABEL] ?? "풋살";
   const role = me.role === "owner" ? "운영자" : "멤버";
@@ -95,7 +97,7 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
               <>
                 <div className="space-y-2.5">
                   {upcoming.map((g) => (
-                    <GameListCard key={g.id} teamId={team.id} game={g} />
+                    <GameCardWithNext key={g.id} teamId={team.id} game={g} latest={g.id === latestId} />
                   ))}
                 </div>
                 <NewGameLink teamId={team.id} />
@@ -116,7 +118,7 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
               </h2>
               <div className="space-y-2.5">
                 {past.map((g) => (
-                  <GameListCard key={g.id} teamId={team.id} game={g} />
+                  <GameCardWithNext key={g.id} teamId={team.id} game={g} latest={g.id === latestId} />
                 ))}
               </div>
               {morePast && (
@@ -151,6 +153,22 @@ async function TeamHome({ params }: { params: Promise<{ teamId: string }> }) {
         <InviteCopyRow inviteToken={team.invite_token} />
       </section>
     </>
+  );
+}
+
+// 가장 늦은 경기면 카드 아래에 [＋ 다음 경기 만들기](그 경기 설정·참석자로 시작)
+function GameCardWithNext({ teamId, game, latest }: { teamId: string; game: GameListItem; latest: boolean }) {
+  if (!latest) return <GameListCard teamId={teamId} game={game} />;
+  return (
+    <div>
+      <GameListCard teamId={teamId} game={game} />
+      <Link
+        href={`/t/${teamId}/games/new?from=${game.id}`}
+        className="mt-1.5 flex min-h-12 w-full items-center justify-center gap-1.5 rounded-2xl border border-line bg-card2 text-sm font-extrabold text-text transition-transform active:scale-[0.98]"
+      >
+        ＋ 다음 경기 만들기
+      </Link>
+    </div>
   );
 }
 

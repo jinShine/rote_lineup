@@ -14,7 +14,7 @@ vi.mock("@/features/games/actions", () => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
 
-import { GameSetupForm, type GameSetupEdit } from "@/components/game/GameSetupForm";
+import { GameSetupForm, type GameSetupEdit, type GameSetupPrefill } from "@/components/game/GameSetupForm";
 
 function setup(sport: "futsal" | "soccer" = "futsal") {
   render(<GameSetupForm teamId="t1" defaultSport={sport} defaultVenue="상암" defaultDate="2026-12-16" defaultTime="19:00" />);
@@ -297,5 +297,66 @@ describe("GameSetupForm Activity로 보존된 화면", () => {
     rerender(form("visible", { ...EDIT, format: 6, qmin: 18, draftRev: EDIT.draftRev + 1 }));
     expect(pressed("6대6")).toBe("true");
     expect(screen.getByText("18분")).toBeInTheDocument();
+  });
+});
+
+// 다음 경기 만들기(§9.9): 지난 경기 설정을 그대로 가져온다
+const PREFILL: GameSetupPrefill = {
+  fromGameId: "g0",
+  format: 6,
+  teamCount: 3,
+  periodMode: "quarter",
+  qmin: 12,
+  rental: 120,
+  brk: 15,
+};
+
+function setupPrefill() {
+  render(
+    <GameSetupForm teamId="t1" defaultSport="futsal" defaultVenue="상암" defaultDate="2026-12-17" defaultTime="19:30" prefill={PREFILL} />,
+  );
+  return userEvent.setup();
+}
+
+describe("GameSetupForm 다음 경기(prefill)", () => {
+  it("prefill sets format, team count, times and toasts once", () => {
+    toast.mockClear();
+    setupPrefill();
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith("지난 경기 설정을 그대로 가져왔어요");
+    expect(pressed("6대6")).toBe("true");
+    expect(pressed(/^3팀/)).toBe("true");
+    expect(screen.getByText("12분")).toBeInTheDocument();
+    expect(screen.getByLabelText("날짜")).toHaveValue("2026-12-17");
+    expect(screen.getByLabelText("시간")).toHaveValue("19:30");
+    // [참석자 고르기] 그대로(수정 모드가 아니다)
+    expect(screen.getByRole("button", { name: "참석자 고르기" })).toBeInTheDocument();
+  });
+
+  it("create navigates with prev param", async () => {
+    push.mockClear();
+    createGame.mockResolvedValue({ ok: true, data: { gameId: "g2" } });
+    const user = setupPrefill();
+    await user.click(screen.getByRole("button", { name: "참석자 고르기" }));
+    expect(createGame).toHaveBeenCalledWith("t1", expect.objectContaining({ format: 6, teamCount: 3, qmin: 12, startsAt: "2026-12-17T19:30:00+09:00" }));
+    expect(push).toHaveBeenCalledWith("/t/t1/g/g2/attend?from=new&prev=g0");
+  });
+
+  it("만든 뒤 숨겨졌다 다시 보이면 지난 경기 설정으로 되돌리고 다시 토스트하지 않는다", async () => {
+    toast.mockClear();
+    createGame.mockResolvedValue({ ok: true, data: { gameId: "g2" } });
+    const form = (mode: "visible" | "hidden") => (
+      <Activity mode={mode}>
+        <GameSetupForm teamId="t1" defaultSport="futsal" defaultVenue="상암" defaultDate="2026-12-17" defaultTime="19:30" prefill={PREFILL} />
+      </Activity>
+    );
+    const { rerender } = render(form("visible"));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "2팀" }));
+    await user.click(screen.getByRole("button", { name: "참석자 고르기" }));
+    rerender(form("hidden"));
+    rerender(form("visible"));
+    expect(pressed(/^3팀/)).toBe("true");
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 });

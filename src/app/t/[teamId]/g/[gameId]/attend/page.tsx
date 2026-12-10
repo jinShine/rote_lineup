@@ -12,7 +12,8 @@ import { formatGameDateShort } from "@/lib/game/datetime";
 import { UUID_RE } from "@/lib/validate";
 
 type Params = Promise<{ teamId: string; gameId: string }>;
-type SearchParams = Promise<{ from?: string }>;
+// prev: 다음 경기 만들기(§9.9)로 왔으면 지난 경기 id
+type SearchParams = Promise<{ from?: string; prev?: string }>;
 
 export default function AttendPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   return (
@@ -28,7 +29,8 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
   await connection();
   const { teamId, gameId } = await params;
   // 경기를 막 만들고 왔으면 [뒤로]는 그 경기 설정으로 간다(브라우저 뒤로는 만들기 화면이라 중복 생성될 수 있다)
-  const fromNew = (await searchParams).from === "new";
+  const { from, prev: prevParam } = await searchParams;
+  const fromNew = from === "new";
   const me = await getMembership(teamId);
   if (!me) redirect("/");
   if (!UUID_RE.test(gameId)) redirect(`/t/${teamId}`);
@@ -88,6 +90,22 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
   const attending = new Set([...attendees, ...excluded].map((a) => a.playerId).filter(Boolean));
   const drawn = isDrawn(attendeeRows ?? []);
 
+  // 다음 경기 만들기: 아직 아무도 고르지 않은 경기면 지난 경기 참석자(제외·게스트·보관된 팀원 빼고)를 미리 골라 둔다
+  let suggested: string[] | undefined;
+  if (typeof prevParam === "string" && UUID_RE.test(prevParam) && prevParam !== gameId && (attendeeRows ?? []).length === 0 && !drawn) {
+    const { data: source } = await supabase.from("games").select("id").eq("id", prevParam).eq("team_id", teamId).maybeSingle();
+    if (source) {
+      const { data } = await supabase
+        .from("attendees")
+        .select("player_id")
+        .eq("game_id", source.id)
+        .is("excluded_at", null)
+        .not("player_id", "is", null);
+      const active = new Set((playerRows ?? []).filter((p) => p.archived_at === null).map((p) => p.id));
+      suggested = [...new Set((data ?? []).map((a) => a.player_id).filter((id): id is string => !!id && active.has(id)))];
+    }
+  }
+
   // 화면에 보일 선수만 사진 서명 URL을 만든다(private 버킷)
   const visible = (playerRows ?? []).filter((p) => p.archived_at === null || attending.has(p.id));
   const paths = visible.map((p) => p.photo_path).filter((p): p is string => !!p);
@@ -133,6 +151,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
         quarterCount={quarterCount ?? 0}
         playerNames={playerNames}
         serverRev={game.draft_rev}
+        suggested={suggested}
       />
     </>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { reasonCopy } from "@/lib/reason-copy";
-import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
@@ -33,6 +33,17 @@ export type GameSetupEdit = {
   draftRev: number;
 };
 
+// 다음 경기 만들기(§9.9)에서 넘기는 지난 경기 설정. 종목·장소·날짜·시간은 default* 로 넘긴다
+export type GameSetupPrefill = {
+  fromGameId: string;
+  format: number;
+  teamCount: TeamCount;
+  periodMode: PeriodMode;
+  qmin: number;
+  rental: number;
+  brk: number;
+};
+
 type Props = {
   teamId: string;
   defaultSport: Sport;
@@ -41,6 +52,7 @@ type Props = {
   defaultDate: string;
   defaultTime: string;
   edit?: GameSetupEdit;
+  prefill?: GameSetupPrefill;
 };
 
 const qminDefault = (mode: PeriodMode, sport: Sport) => (mode === "half" ? TIME_DEFAULTS.half.soccer : TIME_DEFAULTS.quarter[sport]);
@@ -114,19 +126,21 @@ function Stepper({
   );
 }
 
-export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate, defaultTime, edit }: Props) {
+export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate, defaultTime, edit, prefill }: Props) {
   const router = useRouter();
   const toast = useToast();
+  // 처음 값: 수정 모드면 저장된 값, 다음 경기면 지난 경기 값, 아니면 기본값
+  const saved = edit ?? prefill;
   const [date, setDate] = useState(defaultDate);
   const [time, setTime] = useState(defaultTime);
   const [venue, setVenue] = useState(defaultVenue);
   const [sport, setSport] = useState<Sport>(defaultSport);
-  const [format, setFormat] = useState(edit?.format ?? DEFAULT_FORMAT[defaultSport]);
-  const [teamCount, setTeamCount] = useState<TeamCount>(edit?.teamCount ?? 2);
-  const [periodMode, setPeriodMode] = useState<PeriodMode>(edit?.periodMode ?? "quarter");
-  const [qmin, setQmin] = useState<number>(edit?.qmin ?? TIME_DEFAULTS.quarter[defaultSport]);
-  const [rental, setRental] = useState<number>(edit?.rental ?? TIME_DEFAULTS.rental);
-  const [brk, setBrk] = useState<number>(edit?.brk ?? TIME_DEFAULTS.brk);
+  const [format, setFormat] = useState(saved?.format ?? DEFAULT_FORMAT[defaultSport]);
+  const [teamCount, setTeamCount] = useState<TeamCount>(saved?.teamCount ?? 2);
+  const [periodMode, setPeriodMode] = useState<PeriodMode>(saved?.periodMode ?? "quarter");
+  const [qmin, setQmin] = useState<number>(saved?.qmin ?? TIME_DEFAULTS.quarter[defaultSport]);
+  const [rental, setRental] = useState<number>(saved?.rental ?? TIME_DEFAULTS.rental);
+  const [brk, setBrk] = useState<number>(saved?.brk ?? TIME_DEFAULTS.brk);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // 제출에 성공해 다른 화면으로 떠났다는 표시. 화면이 숨겨질 때 상태를 되돌린다
@@ -138,17 +152,26 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
     setTime(defaultTime);
     setVenue(defaultVenue);
     setSport(defaultSport);
-    setFormat(edit?.format ?? DEFAULT_FORMAT[defaultSport]);
-    setTeamCount(edit?.teamCount ?? 2);
-    setPeriodMode(edit?.periodMode ?? "quarter");
-    setQmin(edit?.qmin ?? TIME_DEFAULTS.quarter[defaultSport]);
-    setRental(edit?.rental ?? TIME_DEFAULTS.rental);
-    setBrk(edit?.brk ?? TIME_DEFAULTS.brk);
+    setFormat(saved?.format ?? DEFAULT_FORMAT[defaultSport]);
+    setTeamCount(saved?.teamCount ?? 2);
+    setPeriodMode(saved?.periodMode ?? "quarter");
+    setQmin(saved?.qmin ?? TIME_DEFAULTS.quarter[defaultSport]);
+    setRental(saved?.rental ?? TIME_DEFAULTS.rental);
+    setBrk(saved?.brk ?? TIME_DEFAULTS.brk);
     setError(null);
   }
 
   // 경기 설정 화면은 Cache Components가 <Activity>로 보존한다. 저장된 값이 바뀌면(다른 사람의 수정 포함) 다시 맞춘다
   useServerRev(edit?.draftRev ?? 0, resetFields);
+
+  // 지난 경기 설정을 가져왔다고 한 번만 알린다(Activity로 숨겨졌다 다시 보여도 다시 알리지 않는다)
+  const prefillToasted = useRef(false);
+  const toastPrefill = useEffectEvent(() => {
+    if (!prefill || prefillToasted.current) return;
+    prefillToasted.current = true;
+    toast("지난 경기 설정을 그대로 가져왔어요");
+  });
+  useEffect(() => toastPrefill(), []);
 
   // 제출 뒤 이동하면 이 화면은 숨겨진 채 남는다. 숨겨질 때 [저장]/[참석자 고르기]를 다시 쓸 수 있게 하고,
   // 새 경기 폼은 기본값으로 되돌린다(다시 들어왔을 때 이전 경기 입력이 남지 않게).
@@ -221,8 +244,10 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
     const res = await createGame(teamId, input);
     if (res.ok) {
       submitted.current = true;
-      // from=new: 참석자 화면의 [뒤로]가 만들기 화면(중복 생성)이 아니라 방금 만든 경기 설정으로 간다
-      router.push(`/t/${teamId}/g/${res.data.gameId}/attend?from=new`);
+      // from=new: 참석자 화면의 [뒤로]가 만들기 화면(중복 생성)이 아니라 방금 만든 경기 설정으로 간다.
+      // prev: 다음 경기면 참석자 화면이 지난 경기 참석자를 미리 골라 둔다
+      const prev = prefill ? `&prev=${prefill.fromGameId}` : "";
+      router.push(`/t/${teamId}/g/${res.data.gameId}/attend?from=new${prev}`);
       return;
     }
     setPending(false);

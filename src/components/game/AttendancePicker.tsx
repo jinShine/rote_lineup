@@ -61,6 +61,8 @@ type Props = {
   playerNames?: string[];
   // 서버 리비전(games.draft_rev). 바뀌면 참석자 목록을 서버 값으로 다시 맞춘다
   serverRev: number;
+  // 다음 경기 만들기(§9.9): 지난 경기 참석자 player id. 저장하지 않고 체크해 보여주고 [N명 참석 확정]으로 한 번에 저장한다
+  suggested?: string[];
 };
 
 const DUP_MSG = reasonCopy("duplicate_name");
@@ -100,6 +102,7 @@ export function AttendancePicker({
   quarterCount = 0,
   playerNames,
   serverRev,
+  suggested,
 }: Props) {
   const router = useRouter();
   const toast = useToast();
@@ -109,8 +112,13 @@ export function AttendancePicker({
   const [pasteOpen, setPasteOpen] = useState(false);
   const [guestOpen, setGuestOpen] = useState(false);
   const [rows, setRows] = useState<AttendeeRow[]>(attendees);
-  // 서버 리비전이 바뀌면(router.refresh로 다른 사람의 변경을 받거나 다른 화면에서 돌아옴) 서버 목록으로 다시 맞춘다
-  useServerRev(serverRev, () => setRows(attendees));
+  // 미리 고른 팀원(저장 전). 이미 참석자가 있는 경기면 미리 고르지 않는다
+  const [pre, setPre] = useState<string[]>(() => (attendees.length === 0 && !drawn ? (suggested ?? []) : []));
+  // 서버 리비전이 바뀌면(router.refresh로 다른 사람의 변경을 받거나 다른 화면에서 돌아옴) 서버 목록으로 다시 맞추고 미리 고름은 버린다
+  useServerRev(serverRev, () => {
+    setRows(attendees);
+    setPre([]);
+  });
   // 저장 중인 선수 id(같은 행을 연달아 누르지 못하게)
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState<AttendeeRow | null>(null);
@@ -157,6 +165,11 @@ export function AttendancePicker({
 
   const allPlayerNames = useMemo(() => playerNames ?? players.map((p) => p.displayName), [playerNames, players]);
   const takenNames = useMemo(() => new Set([...allPlayerNames, ...rows.map((r) => r.name)]), [allPlayerNames, rows]);
+  // 화면에 보일 미리 고름: 보관 안 된 팀원 중 아직 참석자가 아닌 사람(저장 중·저장된 사람은 실제 행으로 보인다)
+  const preSet = useMemo(
+    () => new Set(pre.filter((id) => !byPlayer.has(id) && players.some((p) => p.id === id && !p.archived))),
+    [pre, byPlayer, players],
+  );
   const lastIds = useMemo(() => players.filter((p) => p.lastAttended && !p.archived).map((p) => p.id), [players]);
   const anyBusy = busy.size > 0;
 
@@ -173,9 +186,9 @@ export function AttendancePicker({
     if (reason === "already_drawn") router.refresh();
   };
 
-  // 팀원 여러 명을 한 번에 추가(낙관적). 실패하면 넣었던 임시 행을 뺀다
-  const addPlayers = async (list: AttendPlayer[]) => {
-    if (list.length === 0) return;
+  // 팀원 여러 명을 한 번에 추가(낙관적). 실패하면 넣었던 임시 행을 빼고 false
+  const addPlayers = async (list: AttendPlayer[]): Promise<boolean> => {
+    if (list.length === 0) return true;
     const ids = list.map((p) => p.id);
     setRows((cur) => [...cur, ...list.map((p) => ({ id: pendingId(p.id), playerId: p.id, tempName: null, name: p.displayName }))]);
     setBusyFor(ids, true);
@@ -189,6 +202,7 @@ export function AttendancePicker({
     });
     if (!res.ok) failed(res.reason);
     else if (res.data.added.length < ids.length) router.refresh();
+    return res.ok;
   };
 
   // 참석자 빼기(낙관적). 실패하면 되돌린다. 이미 없는 행(not_found)은 성공으로 본다
@@ -230,9 +244,20 @@ export function AttendancePicker({
 
   const toggle = (p: AttendPlayer) => {
     if (busy.has(p.id)) return;
+    // 미리 고른 팀원은 미리 고름에서만 뺀다(저장하지 않는다)
+    if (preSet.has(p.id)) return setPre((cur) => cur.filter((id) => id !== p.id));
     const row = byPlayer.get(p.id);
+    // 미리 고르는 중에는 안 고른 팀원도 미리 고름에 더해 [N명 참석 확정]으로 함께 저장한다(확인 중인 체크가 섞이지 않게)
+    if (!row && preSet.size > 0) return setPre((cur) => [...cur, p.id]);
     if (row) void removeRows([row]);
     else void addPlayers([p]);
+  };
+
+  // [N명 참석 확정]: 미리 고른 팀원을 한 번에 저장한다. 성공하면 저장한 사람만 미리 고름에서 뺀다
+  const confirmPre = async () => {
+    const ids = [...preSet];
+    const ok = await addPlayers(players.filter((p) => preSet.has(p.id)));
+    if (ok) setPre((cur) => cur.filter((id) => !ids.includes(id)));
   };
 
   // 지난 경기 참석자와 정확히 같게 맞춘다(게스트는 그대로 둔다)
@@ -475,6 +500,22 @@ export function AttendancePicker({
           </>
         ) : (
           <>
+            {preSet.size > 0 && (
+              <div className="mb-2 mt-1 rounded-2xl border border-lime/30 bg-gradient-to-br from-lime/[0.12] to-lime/[0.03] p-3.5">
+                <p className="flex gap-2 text-[13px] font-bold">
+                  <span aria-hidden="true">ⓘ</span>
+                  <span className="break-keep">지난 경기 참석자를 미리 골라 뒀어요 · 확인해 주세요</span>
+                </p>
+                <button
+                  type="button"
+                  disabled={anyBusy}
+                  onClick={() => void confirmPre()}
+                  className="mt-2.5 flex h-11 w-full items-center justify-center rounded-xl bg-lime text-[15px] font-extrabold text-bg transition-transform active:scale-[0.98] disabled:opacity-40"
+                >
+                  {preSet.size}명 참석 확정
+                </button>
+              </div>
+            )}
             {bulkRow}
             {addRow}
             <div className="mb-1 flex min-h-11 items-center gap-2">
@@ -494,7 +535,8 @@ export function AttendancePicker({
             ) : (
               <ul className="divide-y divide-line">
                 {visiblePlayers.map((p) => {
-                  const on = byPlayer.has(p.id);
+                  const suggestedRow = preSet.has(p.id);
+                  const on = byPlayer.has(p.id) || suggestedRow;
                   const pending = busy.has(p.id);
                   const bundle = byPlayer.get(p.id)?.bundle;
                   return (
@@ -512,6 +554,7 @@ export function AttendancePicker({
                           <span className="flex items-center gap-1.5 text-[15px] font-semibold">
                             <span className="truncate">{p.displayName}</span>
                             {bundle != null && <BundleBadge no={bundle} />}
+                            {suggestedRow && <Chip tone="lime">미리 고름</Chip>}
                           </span>
                           <span className="block text-xs text-sub">
                             {p.mainPos ?? "포지션 미정"}
@@ -521,7 +564,7 @@ export function AttendancePicker({
                         <span
                           aria-hidden="true"
                           className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border-[1.5px] text-sm font-black ${
-                            on ? "border-lime bg-lime text-bg" : "border-line"
+                            suggestedRow ? "border-dashed border-lime text-lime" : on ? "border-lime bg-lime text-bg" : "border-line"
                           } ${pending ? "opacity-60" : ""}`}
                         >
                           {on ? "✓" : ""}

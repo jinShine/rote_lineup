@@ -314,3 +314,21 @@ export async function readGoals(gameId: string): Promise<{ order: number; side: 
     dup: g.maybe_duplicate,
   }));
 }
+
+// 테스트 전용: 이번 경기에만 오는 게스트를 참석자로 넣는다
+export async function seedGuests(gameId: string, teamId: string, names: string[]) {
+  const { error } = await admin()
+    .from("attendees")
+    .insert(names.map((n) => ({ game_id: gameId, team_id: teamId, temp_name: n, name_snapshot: n })));
+  if (error) throw error;
+}
+
+// 테스트 전용: 팀원을 보관한다
+export async function archivePlayers(teamId: string, names: string[]) {
+  const { error } = await admin()
+    .from("players")
+    .update({ archived_at: new Date().toISOString() })
+    .eq("team_id", teamId)
+    .in("display_name", names);
+  if (error) throw error;
+}
