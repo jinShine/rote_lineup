@@ -23,7 +23,6 @@ test("11대11 전체 보기(360px): 긴 이름은 4글자 + '…'로 줄고, 이
 
   const pitch = page.getByTestId("pitch");
   // 접근 이름은 전체 이름, 보이는 글자는 줄인 이름
-  const longOne = pitch.getByRole("button", { name: /^황보세종대왕,/ });
   // 보이는 글자만(innerText). 전체 이름 span은 컨테이너 쿼리로 숨겨져 DOM에 남는다
   const shown = (name: RegExp) => pitch.getByRole("button", { name }).evaluate((e) => (e as HTMLElement).innerText);
   expect(await shown(/^황보세종대왕,/)).toContain("황보세종…");
