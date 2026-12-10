@@ -53,6 +53,7 @@ const goal = (over: Partial<GoalView> = {}): GoalView => ({
   createdAt: new Date().toISOString(),
   voided: false,
   maybeDuplicate: false,
+  clientOpId: `op-${seq}`,
   ...over,
 });
 
@@ -69,12 +70,20 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 function setup(p: P = props()) {
-  render(
+  const view = render(
     <ToastProvider>
       <ScoreBoard {...p} />
     </ToastProvider>,
   );
-  return userEvent.setup();
+  const user = userEvent.setup();
+  // 서버 값이 바뀐 것처럼 다시 그린다(router.refresh 뒤 새 props)
+  const rerender = (next: P) =>
+    view.rerender(
+      <ToastProvider>
+        <ScoreBoard {...next} />
+      </ToastProvider>,
+    );
+  return Object.assign(user, { rerender });
 }
 
 const goalButton = (team: string) => screen.getByRole("button", { name: new RegExp(`${team}팀 골`) });
@@ -142,13 +151,13 @@ describe("ScoreBoard", () => {
     expect(screen.getAllByText("중복일 수 있어요")).toHaveLength(1);
   });
 
-  it("draw button hidden once a goal exists", () => {
+  it("draw button shown with no goals", () => {
     setup();
     expect(screen.getByRole("button", { name: "0:0 무승부로 기록" })).toBeInTheDocument();
     expect(screen.getByText("아직 기록이 없어요")).toBeInTheDocument();
   });
 
-  it("draw button absent with a live goal", () => {
+  it("draw button hidden once a goal exists", () => {
     setup(props({ goals: [goal()] }));
     expect(screen.queryByRole("button", { name: "0:0 무승부로 기록" })).not.toBeInTheDocument();
     expect(screen.getByText(/박서진님 기록 · 방금/)).toBeInTheDocument();
@@ -162,6 +171,40 @@ describe("ScoreBoard", () => {
     await user.click(screen.getByRole("button", { name: "취소" }));
     expect(markDraw).toHaveBeenCalledWith("m0", false);
     expect(screen.getByRole("button", { name: "0:0 무승부로 기록" })).toBeInTheDocument();
+  });
+
+  it("queued goal already on the server (lost response) is shown and counted once", async () => {
+    // 서버에는 반영됐지만 응답을 잃었다(전달 실패로 보여 큐에 남는다)
+    addGoal.mockRejectedValue(new TypeError("Failed to fetch"));
+    const p = props();
+    const user = setup(p);
+    await user.click(goalButton("A"));
+    await user.click(screen.getByRole("button", { name: "김민수" }));
+    expect(await screen.findByText("전송 대기")).toBeInTheDocument();
+    const { clientOpId } = addGoal.mock.calls[0][0] as { clientOpId: string };
+
+    // 다른 신호로 새로고침되어 서버 골이 같은 client_op_id로 들어온다
+    user.rerender({ ...p, serverRev: p.serverRev + 1, goals: [goal({ id: "g-srv", clientOpId })] });
+    expect(screen.queryByText("전송 대기")).not.toBeInTheDocument();
+    expect(screen.getAllByText("김민수")).toHaveLength(1);
+    expect(screen.getByTestId("score")).toHaveTextContent("1 : 0");
+    expect(screen.getByRole("button", { name: /1Q.*1:0/ })).toBeInTheDocument();
+  });
+
+  it("keeps a just-saved goal when an older refresh lands without it", async () => {
+    addGoal.mockResolvedValue({ ok: true, data: { goalId: "g-new" } });
+    const p = props();
+    const user = setup(p);
+    await user.click(goalButton("A"));
+    await user.click(screen.getByRole("button", { name: "김민수" }));
+    expect(await screen.findByText("A팀 골 · 김민수")).toBeInTheDocument();
+    // 내 저장 전에 시작한 새로고침이 늦게 도착: 서버 값에 아직 내 골이 없다
+    user.rerender({ ...p, serverRev: p.serverRev + 1, goals: [] });
+    expect(screen.getByTestId("score")).toHaveTextContent("1 : 0");
+    // 그다음 새로고침에 들어오면 한 번만 보인다
+    user.rerender({ ...p, serverRev: p.serverRev + 2, goals: [goal({ id: "g-new" })] });
+    expect(screen.getAllByText("김민수")).toHaveLength(1);
+    expect(screen.getByTestId("score")).toHaveTextContent("1 : 0");
   });
 
   it("void is not sent while offline", async () => {

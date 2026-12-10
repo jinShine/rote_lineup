@@ -31,6 +31,8 @@ export type GoalView = {
   createdAt: string;
   voided: boolean;
   maybeDuplicate: boolean;
+  // 골 큐 작업 id(client_op_id). 큐에 남은 작업이 이미 서버에 반영됐는지 맞춰 보는 데 쓴다
+  clientOpId: string;
 };
 
 type ScoreMatch = { id: string; home: TeamLabel; away: TeamLabel; homeSideId: string; awaySideId: string; drawMarked: boolean };
@@ -59,6 +61,9 @@ const STASHED = "연결이 끊겨 기기에 보관했어요. 연결되면 다시
 const SAVE_FAILED = "저장하지 못했어요. 잠시 후 다시 시도해주세요.";
 // "{기록자}님 기록 · {ago}"를 다시 그리는 간격
 const TICK_MS = 30_000;
+// 저장된 내 골을 서버 값에 아직 없어도 지키는 시간. 내 저장보다 먼저 시작한 새로고침이 늦게 도착해도
+// 골이 잠깐 사라지지 않게 한다(그 뒤에도 서버에 없으면 다시 추첨 등으로 지워진 것으로 본다)
+const KEEP_SAVED_MS = 15_000;
 
 // 브라우저 연결 상태(navigator.onLine). 서버 렌더는 연결된 것으로 본다
 const subscribeOnline = (cb: () => void) => {
@@ -108,8 +113,13 @@ export function ScoreBoard(props: Props) {
 
   // 다시 맞출 때 고른 쿼터를 id로 지킨다(지워졌으면 가까운 자리)
   const selectedId = matches[cur]?.id;
+  // 이 화면에서 저장한 골 id → 저장한 시각
+  const savedAt = useRef(new Map<string, number>());
   useServerRev(props.serverRev, () => {
-    setGoals(props.goals);
+    const known = new Set(props.goals.map((g) => g.id));
+    const t = Date.now();
+    for (const [id, at] of savedAt.current) if (known.has(id) || t - at > KEEP_SAVED_MS) savedAt.current.delete(id);
+    setGoals((prev) => [...props.goals, ...prev.filter((g) => savedAt.current.has(g.id) && !known.has(g.id))]);
     setDrawn(drawnOf(props.matches));
     const kept = selectedId ? props.matches.findIndex((m) => m.id === selectedId) : -1;
     setCur((c) => (kept >= 0 ? kept : Math.min(c, Math.max(0, props.matches.length - 1))));
@@ -168,6 +178,7 @@ export function ScoreBoard(props: Props) {
     const side = labelOfSide(op.matchId, op.sideId);
     // 새로고침이 오기 전까지 목록·점수에서 사라지지 않게 서버 골로 옮겨 둔다
     if (side) {
+      savedAt.current.set(s.goalId, Date.now());
       setGoals((prev) =>
         prev.some((g) => g.id === s.goalId)
           ? prev
@@ -179,6 +190,7 @@ export function ScoreBoard(props: Props) {
                 side,
                 scorerName: op.scorerName,
                 recordedByName: null,
+                clientOpId: op.clientOpId,
                 createdAt: new Date(op.createdAt).toISOString(),
                 voided: false,
                 maybeDuplicate: false,
@@ -239,7 +251,10 @@ export function ScoreBoard(props: Props) {
   }, [shareToken, router]);
 
   // ───── 화면 값 ─────
-  const pending = queue.ops;
+  // 큐에 남은 골 중 이미 서버 골로 보이는 것(반영됐는데 응답을 잃은 작업)은 빼고 서버 골로만 센다.
+  // 큐는 다음에 같은 id로 다시 보내 서버가 같은 골 id를 돌려주면 그때 빠진다
+  const serverOps = new Set(goals.map((g) => g.clientOpId));
+  const pending = queue.ops.filter((op) => !serverOps.has(op.clientOpId));
   const scored = (m: ScoreMatch): ScoredMatch => ({
     home: m.home,
     away: m.away,

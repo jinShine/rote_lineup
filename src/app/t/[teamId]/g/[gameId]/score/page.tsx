@@ -49,7 +49,7 @@ async function Score({ params }: { params: Params }) {
     supabase.from("matches").select("id, home_side_id, away_side_id, draw_marked").eq("game_id", gameId).order("order_index"),
     supabase
       .from("goals")
-      .select("id, match_id, side_id, scorer_name_snapshot, recorded_by_name, maybe_duplicate, created_at, voided_at")
+      .select("id, match_id, side_id, scorer_name_snapshot, recorded_by_name, maybe_duplicate, created_at, voided_at, client_op_id")
       .eq("game_id", gameId)
       .order("created_at")
       .order("id"),
@@ -103,6 +103,7 @@ async function Score({ params }: { params: Params }) {
             createdAt: g.created_at,
             voided: g.voided_at !== null,
             maybeDuplicate: g.maybe_duplicate,
+            clientOpId: g.client_op_id,
           },
         ]
       : [];
