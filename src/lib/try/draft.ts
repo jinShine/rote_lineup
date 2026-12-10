@@ -1,6 +1,6 @@
 import { drawTeams, matchDefaultSlots } from "@/lib/game/draw";
 import { DEFAULT_FORMAT, FORMATS, PRESETS, canUseHalf, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
-import { pairingAt, recommendPeriods, TIME_DEFAULTS } from "@/lib/game/periods";
+import { pairingAt, qminDefault, recommendPeriods, TIME_DEFAULTS } from "@/lib/game/periods";
 import { swapSlots, type Slot } from "@/lib/game/placements";
 import { splitNames } from "@/lib/names";
 import { reasonCopy } from "@/lib/reason-copy";
@@ -132,8 +132,6 @@ export function parseDraft(raw: unknown): Draft | null {
   const current = Math.min(Math.max(0, Math.trunc(value.current)), Math.max(0, matches.length - 1));
   return { v: 1, step: value.step as DraftStep, setup, rosterText: value.rosterText, players, teams, matches, current };
 }
-
-const qminDefault = (mode: PeriodMode, sport: Sport) => (mode === "half" ? TIME_DEFAULTS.half.soccer : TIME_DEFAULTS.quarter[sport]);
 
 // GameSetupForm.changeSport와 같은 규칙
 export function setSport(s: DraftSetup, sport: Sport): DraftSetup {

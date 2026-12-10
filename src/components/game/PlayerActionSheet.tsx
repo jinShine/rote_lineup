@@ -20,8 +20,8 @@ type Props = {
   onClose: () => void;
   onSwap: (otherId: string) => void;
   onPos: (pos: string) => void;
-  // 추첨 뒤 이번 경기에서 제외(스펙 §9.2). 확인 시트는 부르는 쪽이 연다
-  onExclude: () => void;
+  // 추첨 뒤 이번 경기에서 제외(스펙 §9.2). 확인 시트는 부르는 쪽이 연다. 없으면(짜보기) 메뉴에 두지 않는다
+  onExclude?: () => void;
 };
 
 // 선수 탭 → 메뉴(선수 교체 / 이 쿼터 포지션 변경 / 이번 경기에서 제외) → 교체 대상 또는 포지션 고르기.
@@ -99,7 +99,7 @@ function Inner({ player, teammates, periodText, periodMode, sport, onClose, onSw
       {player.role === "field" && (
         <Option icon="◎" title={`이 ${unit} 포지션 변경`} desc="프로필의 주 포지션은 그대로예요" onClick={() => setStep("pos")} />
       )}
-      <Option icon="⊘" title="이번 경기에서 제외" desc="기록은 남아요" onClick={onExclude} />
+      {onExclude && <Option icon="⊘" title="이번 경기에서 제외" desc="기록은 남아요" onClick={onExclude} />}
     </Sheet>
   );
 }

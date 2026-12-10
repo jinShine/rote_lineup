@@ -1,15 +1,16 @@
 "use client";
 
 import { reasonCopy } from "@/lib/reason-copy";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { FieldLabel, Seg, Stepper } from "@/components/game/SetupControls";
 import { Button } from "@/components/ui/Button";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
 import { createGame, updateGameSettings } from "@/features/games/actions";
 import { canUseHalf, DEFAULT_FORMAT, FORMATS, type PeriodMode, type Sport, type TeamCount } from "@/lib/game/formats";
-import { pairingAt, playCounts, recommendPeriods, TIME_DEFAULTS, TIME_RANGE, TIME_STEP } from "@/lib/game/periods";
+import { pairingAt, playCounts, qminDefault, recommendPeriods, TIME_DEFAULTS, TIME_RANGE, TIME_STEP } from "@/lib/game/periods";
 import { toSeoulIso } from "@/lib/game/datetime";
 import { useServerRev } from "@/lib/game/useServerRev";
 import type { TeamLabel } from "@/lib/teamColors";
@@ -54,77 +55,6 @@ type Props = {
   edit?: GameSetupEdit;
   prefill?: GameSetupPrefill;
 };
-
-const qminDefault = (mode: PeriodMode, sport: Sport) => (mode === "half" ? TIME_DEFAULTS.half.soccer : TIME_DEFAULTS.quarter[sport]);
-
-function Label({ children }: { children: ReactNode }) {
-  return <div className="mb-2 mt-[18px] text-xs font-bold text-sub">{children}</div>;
-}
-
-function Seg<T extends string | number>({
-  options,
-  value,
-  onChange,
-  disabled,
-}: {
-  options: { value: T; label: string; disabled?: boolean }[];
-  value: T;
-  onChange: (v: T) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="flex gap-1 rounded-[14px] border border-line bg-card p-1">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          aria-pressed={value === o.value}
-          disabled={disabled || o.disabled}
-          onClick={() => onChange(o.value)}
-          className={`h-11 flex-1 rounded-[10px] text-sm font-bold disabled:opacity-40 ${
-            value === o.value ? "bg-card2 text-text shadow-[inset_0_0_0_1px_var(--color-lime)]" : "text-sub"
-          }`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Stepper({
-  label,
-  value,
-  step,
-  min,
-  max,
-  onChange,
-  last,
-}: {
-  label: string;
-  value: number;
-  step: number;
-  min: number;
-  max: number;
-  onChange: (v: number) => void;
-  last?: boolean;
-}) {
-  const btn = "flex h-11 w-11 items-center justify-center rounded-[10px] bg-card2 text-lg font-bold disabled:opacity-40";
-  return (
-    <div className={`flex items-center py-1.5 ${last ? "" : "border-b border-line"}`}>
-      <span className="flex-1 text-[15px]">{label}</span>
-      <div className="flex items-center gap-1.5">
-        <button type="button" aria-label={`${label} 줄이기`} disabled={value <= min} className={btn} onClick={() => onChange(Math.max(min, value - step))}>
-          −
-        </button>
-        <b className="min-w-[54px] text-center text-[17px]">{value}분</b>
-        <button type="button" aria-label={`${label} 늘리기`} disabled={value >= max} className={btn} onClick={() => onChange(Math.min(max, value + step))}>
-          +
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate, defaultTime, edit, prefill }: Props) {
   const router = useRouter();
@@ -275,7 +205,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
   return (
     <>
       <div className="flex-1 px-[18px] pb-[130px] pt-1">
-        <Label>날짜 · 장소</Label>
+        <FieldLabel>날짜 · 장소</FieldLabel>
         <div className="flex gap-2">
           <input type="date" aria-label="날짜" value={date} onChange={(e) => setDate(e.target.value)} className={`${input} flex-[3]`} />
           <input type="time" aria-label="시간" value={time} onChange={(e) => setTime(e.target.value)} className={`${input} flex-[2]`} />
@@ -290,7 +220,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
           className={`${input} mt-2`}
         />
 
-        <Label>종목</Label>
+        <FieldLabel>종목</FieldLabel>
         <Seg
           value={sport}
           onChange={changeSport}
@@ -301,10 +231,10 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
           ]}
         />
 
-        <Label>경기 인원</Label>
+        <FieldLabel>경기 인원</FieldLabel>
         <Seg value={format} onChange={setFormat} options={FORMATS[sport].map((f) => ({ value: f, label: `${f}대${f}` }))} />
 
-        <Label>팀 수</Label>
+        <FieldLabel>팀 수</FieldLabel>
         <Seg
           value={teamCount}
           onChange={changeTeamCount}
@@ -318,7 +248,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
 
         {sport === "soccer" && (
           <>
-            <Label>진행 방식</Label>
+            <FieldLabel>진행 방식</FieldLabel>
             <Seg
               value={periodMode}
               onChange={changePeriodMode}
@@ -331,7 +261,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
           </>
         )}
 
-        <Label>시간</Label>
+        <FieldLabel>시간</FieldLabel>
         <div className="rounded-[18px] border border-line bg-card px-3.5 py-1.5">
           <Stepper label={`${unit}당`} value={qmin} step={TIME_STEP.quarter} {...TIME_RANGE.quarter} onChange={setQmin} />
           <Stepper label="대관 시간" value={rental} step={TIME_STEP.rental} {...TIME_RANGE.rental} onChange={setRental} />
@@ -363,7 +293,7 @@ export function GameSetupForm({ teamId, defaultSport, defaultVenue, defaultDate,
 
         {edit && locked && (
           <>
-            <Label>팀 추첨</Label>
+            <FieldLabel>팀 추첨</FieldLabel>
             {/* 추첨 화면의 확정된 팀과 [다시 추첨]·확인 시트로 간다. 추첨 화면 [뒤로]는 여기로 돌아온다 */}
             {dirty ? (
               <Button variant="secondary" disabled>

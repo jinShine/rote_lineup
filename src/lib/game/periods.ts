@@ -9,6 +9,9 @@ export const TIME_DEFAULTS = {
   brk: 15,
 } as const;
 
+// 진행 방식별 한 번 경기 시간 기본값(전후반은 축구에서만 쓴다)
+export const qminDefault = (mode: PeriodMode, sport: Sport) => (mode === "half" ? TIME_DEFAULTS.half.soccer : TIME_DEFAULTS.quarter[sport]);
+
 export const TIME_STEP = { quarter: 1, rental: 10, brk: 5 } as const;
 
 export const TIME_RANGE = {
