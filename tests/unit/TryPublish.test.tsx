@@ -98,6 +98,26 @@ describe("TryPublish", () => {
     expect((importDraft.mock.calls[1][1] as { importId?: string }).importId).toBe(first);
   });
 
+  it("TryPublish still sends an importId when crypto.randomUUID is unavailable", async () => {
+    // http(사설망 dev)·오래된 인앱 브라우저에는 randomUUID가 없다
+    const original = globalThis.crypto.randomUUID;
+    Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+    try {
+      importDraft.mockResolvedValueOnce({ ok: true, data: { teamId: TEAM, gameId: GAME } });
+      seed(lineupDraft());
+      render(<TryPublish />);
+      const user = userEvent.setup();
+      await user.type(screen.getByLabelText("모임 이름"), "FC 수요일");
+      await user.click(screen.getByRole("button", { name: "모임 만들고 게시하기" }));
+      await vi.waitFor(() => expect(replace).toHaveBeenCalled());
+      expect((importDraft.mock.calls[0][1] as { importId?: string }).importId).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+    } finally {
+      Object.defineProperty(globalThis.crypto, "randomUUID", { value: original, configurable: true });
+    }
+  });
+
   it("success clears draft and replaces to lineup?from=try", async () => {
     importDraft.mockResolvedValue({ ok: true, data: { teamId: TEAM, gameId: GAME } });
     const d = lineupDraft();
