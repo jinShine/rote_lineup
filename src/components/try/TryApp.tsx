@@ -27,7 +27,9 @@ export function TryApp() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   // 짜 둔 배치를 지우기 전 확인. 확인하면 next를 저장한다
-  const [discard, setDiscard] = useState<{ kind: "redraw" | "setup"; next: Draft } | null>(null);
+  const [discard, setDiscard] = useState<{ next: Draft } | null>(null);
+  // 시트가 닫히는 동안에도 마지막으로 연 종류의 문구를 유지한다(다시 추첨 문구로 바뀌지 않게)
+  const [discardKind, setDiscardKind] = useState<"redraw" | "setup">("redraw");
 
   // 기기마다 처음 열 때 한 번만 기록한다(기다리지 않는다)
   useEffect(() => {
@@ -54,7 +56,10 @@ export function TryApp() {
 
   // 교체·포지션을 바꿔 둔 배치가 사라지는 변경은 확인을 받는다
   const guard = (kind: "redraw" | "setup", next: Draft) => {
-    if (lineupEdited(draft)) setDiscard({ kind, next });
+    if (lineupEdited(draft)) {
+      setDiscardKind(kind);
+      setDiscard({ next });
+    }
     else saveDraft(next);
   };
   const changeSetup = (s: DraftSetup) => {
@@ -159,7 +164,7 @@ export function TryApp() {
       <Sheet
         open={discard !== null}
         onClose={() => setDiscard(null)}
-        title={discard?.kind === "setup" ? "설정을 바꿀까요?" : "다시 추첨할까요?"}
+        title={discardKind === "setup" ? "설정을 바꿀까요?" : "다시 추첨할까요?"}
       >
         <p className="mb-4 break-keep text-[14px] text-sub">지금 짜 둔 배치가 사라져요</p>
         <div className="flex gap-2">
@@ -173,7 +178,7 @@ export function TryApp() {
               setDiscard(null);
             }}
           >
-            {discard?.kind === "setup" ? "바꾸기" : "다시 추첨"}
+            {discardKind === "setup" ? "바꾸기" : "다시 추첨"}
           </Button>
         </div>
       </Sheet>
