@@ -192,6 +192,16 @@ describe("링크 미리보기 메타", () => {
     }
   });
 
+  it("미리보기 정보를 바꿔도 기본 이미지를 잃지 않는다(카톡 미리보기 이미지)", () => {
+    const shared = sharedMetadata({ kind: "ok", teamName: "FC", publishedAt: "x", rev: 1, snapshot });
+    const invite = inviteMetadata("FC 수요일");
+    for (const m of [shared, invite]) {
+      expect(m.openGraph?.images).toEqual([
+        { url: "/opengraph-image.png", width: 1200, height: 630, alt: "로테 · 오늘 라인업, 단톡방 링크 하나로." },
+      ]);
+    }
+  });
+
   it("초대 링크: 모임 이름, 없으면 일반 제목", () => {
     expect(inviteMetadata("FC 수요일").title).toBe("FC 수요일에 초대받았어요");
     expect(inviteMetadata(null).title).toBe("로테");
