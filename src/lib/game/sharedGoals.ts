@@ -12,8 +12,10 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
 const isLabel = (v: unknown): v is TeamLabel => v === "A" || v === "B" || v === "C";
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0;
 
-// get_shared_goals 결과를 읽는다. 없는 링크·닫힘·모양이 틀린 값은 null(화면은 이전 점수를 둔다)
+// get_shared_goals 결과를 읽는다. 게시 전({"unpublished": true})은 점수 없음({}).
+// 없는 링크·닫힘·모양이 틀린 값은 null(화면은 이전 점수를 둔다)
 export function parseSharedGoals(raw: unknown): SharedGoals | null {
+  if (isObj(raw) && raw.unpublished === true) return {};
   if (!isObj(raw) || !Array.isArray(raw.matches)) return null;
   const out: SharedGoals = {};
   for (const m of raw.matches) {

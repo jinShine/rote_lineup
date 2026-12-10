@@ -535,3 +535,56 @@ begin
   end if;
 end;
 $$;
+
+
+-- ───────────────────────── get_shared_goals: 게시 전에는 점수를 내보내지 않는다 ─────────────────────────
+-- get_shared_game과 같이 게시 전 경기는 {"unpublished": true}만 돌려준다(보기 링크가 게시본을 보여주기 전에는 점수도 없다).
+-- 본문은 위 get_shared_goals 그대로이고 게시본 검사만 더했다
+create or replace function public.get_shared_goals(p_token text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_game   uuid;
+  v_closed boolean;
+  v_snap   jsonb;
+begin
+  select g.id, g.share_closed, g.published_snapshot into v_game, v_closed, v_snap
+    from public.games g where g.share_token = p_token;
+  if not found then
+    return null;
+  end if;
+  if v_closed then
+    return jsonb_build_object('closed', true);
+  end if;
+  if v_snap is null then
+    return jsonb_build_object('unpublished', true);
+  end if;
+  return jsonb_build_object('matches', coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'key', public.match_key(m.id),
+             'home', (select count(*) from public.goals x
+                       where x.match_id = m.id and x.side_id = m.home_side_id and x.voided_at is null)::int,
+             'away', (select count(*) from public.goals x
+                       where x.match_id = m.id and x.side_id = m.away_side_id and x.voided_at is null)::int,
+             'draw_marked', m.draw_marked,
+             -- 득점자를 아는 유효 골만, 기록 순서대로
+             'scorers', coalesce((
+               select jsonb_agg(jsonb_build_object('side', s.label, 'name', x.scorer_name_snapshot)
+                                order by x.created_at, x.id)
+                 from public.goals x
+                 join public.sides s on s.id = x.side_id
+                where x.match_id = m.id and x.voided_at is null and x.scorer_name_snapshot is not null
+             ), '[]'::jsonb)
+           ) order by m.order_index)
+      from public.matches m
+     where m.game_id = v_game
+  ), '[]'::jsonb));
+end;
+$$;
+
+revoke execute on function public.get_shared_goals(text) from public;
+grant execute on function public.get_shared_goals(text) to anon, authenticated;

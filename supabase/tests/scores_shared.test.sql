@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(10);
+select plan(11);
 
 insert into auth.users (id, email) values
   ('dededede-0000-0000-0000-000000000001', 'ss-owner@test.local');
@@ -95,6 +95,12 @@ reset role;
 update public.games set share_closed = true where id = current_setting('t.g')::uuid;
 select is(public.get_shared_goals(current_setting('t.tok')), '{"closed": true}'::jsonb, 'closed link returns closed only');
 update public.games set share_closed = false where id = current_setting('t.g')::uuid;
+
+-- 게시 전 경기는 게시 전만(get_shared_game과 같다). 점수를 내보내지 않는다
+select set_config('t.snap', (select published_snapshot::text from public.games where id = current_setting('t.g')::uuid), true);
+update public.games set published_snapshot = null where id = current_setting('t.g')::uuid;
+select is(public.get_shared_goals(current_setting('t.tok')), '{"unpublished": true}'::jsonb, 'unpublished game returns unpublished only');
+update public.games set published_snapshot = current_setting('t.snap')::jsonb where id = current_setting('t.g')::uuid;
 
 -- ───────── 권한 ─────────
 set local role anon;
