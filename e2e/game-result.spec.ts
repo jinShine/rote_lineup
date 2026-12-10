@@ -47,6 +47,8 @@ test("결과 화면: 점수·기록 없음·요약 복사·링크 닫으면 자�
   await setShareClosed(gameId, true);
   await page.reload();
   await page.getByRole("button", { name: "텍스트 복사" }).click();
+  // 클립보드 쓰기가 끝난 뒤(토스트) 읽는다. 바로 읽으면 앞서 복사한 글이 남아 있을 수 있다
+  await expect(page.getByText("요약을 복사했어요")).toBeVisible();
   const closed = await page.evaluate(() => navigator.clipboard.readText());
   expect(closed).not.toContain("자세히 보기");
   await expect(page.getByTestId("summary")).not.toContainText("자세히 보기");
