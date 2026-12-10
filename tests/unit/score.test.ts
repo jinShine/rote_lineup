@@ -6,6 +6,7 @@ import {
   nextGameStart,
   resultOneLiner,
   scoreLine,
+  scorerList,
   standings,
   summaryText,
   topScorers,
@@ -151,6 +152,15 @@ describe("summaryText", () => {
     const text = summaryText({ ...base, periodMode: "half", matches: [m("A", "B", [g("A")]), m("A", "B")], shareUrl: null });
     expect(text).toContain("전반 A팀 1 : 0 B팀");
     expect(text).toContain("후반 A팀 vs B팀 · 기록 없음");
+  });
+});
+
+describe("scorerList", () => {
+  // 처음 넣은 순서대로 묶고, 2골 이상일 때만 골 수를 붙인다
+  it("groups names in first-scored order with counts over one", () => {
+    expect(scorerList(["서동현", "김민수", "서동현"])).toBe("서동현 2, 김민수");
+    expect(scorerList(["김민수"])).toBe("김민수");
+    expect(scorerList([])).toBe("");
   });
 });
 

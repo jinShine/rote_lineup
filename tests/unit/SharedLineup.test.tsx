@@ -90,13 +90,18 @@ describe("SharedLineup 점수", () => {
       ],
     },
   };
+  // 서동현 2골(같은 사람이 두 번)
+  const repeated: SharedGoals = {
+    k0: { ...goals.k0, scorers: [...goals.k0.scorers, { side: "A", name: "서동현" }] },
+  };
 
-  it('chip shows 2:1 and selected line "A팀 2 : 1 B팀 · 득점 서동현, 김민수"', async () => {
-    render(<SharedLineup token="t" teamName="FC" snapshot={keyed} goals={goals} />);
+  // 같은 사람의 골은 이름을 되풀이하지 않고 처음 넣은 순서대로 "이름 골수"로 묶는다
+  it('chip shows 2:1 and selected line "A팀 2 : 1 B팀 · 득점 서동현 2, 김민수"', async () => {
+    render(<SharedLineup token="t" teamName="FC" snapshot={keyed} goals={repeated} />);
     const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
     expect(within(nav).getByRole("button", { name: /1Q/ })).toHaveTextContent("2:1");
     expect(within(nav).getByRole("button", { name: /2Q/ })).not.toHaveTextContent(":");
-    expect(screen.getByText("A팀 2 : 1 B팀 · 득점 서동현, 김민수")).toBeInTheDocument();
+    expect(screen.getByText("A팀 2 : 1 B팀 · 득점 서동현 2, 김민수")).toBeInTheDocument();
     // 기록 없는 쿼터는 점수 줄이 없다
     await userEvent.setup().click(within(nav).getByRole("button", { name: /2Q/ }));
     expect(screen.queryByText(/B팀 \d+ : \d+ C팀/)).toBeNull();

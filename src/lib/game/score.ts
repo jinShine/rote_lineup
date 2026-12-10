@@ -61,6 +61,13 @@ export function topScorers(goals: ScoreGoal[], limit: number): { name: string; g
     .slice(0, limit);
 }
 
+// 득점자 이름(기록 순)을 처음 넣은 순서대로 묶는다. 2골 이상이면 골 수를 붙인다: "서동현 2, 김민수"
+export function scorerList(names: string[]): string {
+  const counts = new Map<string, number>();
+  for (const n of names) counts.set(n, (counts.get(n) ?? 0) + 1);
+  return [...counts.entries()].map(([name, n]) => (n > 1 ? `${name} ${n}` : name)).join(", ");
+}
+
 export function scoreLine(label: string, m: ScoredMatch): string {
   const s = matchScore(m);
   if (!s) return `${label} ${m.home}팀 vs ${m.away}팀 · 기록 없음`;

@@ -9,7 +9,7 @@ import { TeamBadge } from "@/components/ui/TeamBadge";
 import { isBigFormat } from "@/lib/game/formats";
 import { formatGameDate } from "@/lib/game/datetime";
 import { periodLabel } from "@/lib/game/periods";
-import { chipScore, matchScore, standings, topScorers } from "@/lib/game/score";
+import { chipScore, matchScore, scorerList, standings, topScorers } from "@/lib/game/score";
 import { toScoredMatches, type SharedGoals } from "@/lib/game/sharedGoals";
 import type { SharedSnapshot } from "@/lib/game/snapshot";
 import { findMe, saveMe, useStoredMe } from "@/lib/game/whoAmI";
@@ -244,7 +244,7 @@ export function SharedLineup({
 
             {curScore && (
               <p className="mx-0.5 mb-2 mt-0 text-center text-sm font-extrabold tabular-nums">
-                {`${match.home}팀 ${curScore.home} : ${curScore.away} ${match.away}팀${curScorers.length > 0 ? ` · 득점 ${curScorers.join(", ")}` : ""}`}
+                {`${match.home}팀 ${curScore.home} : ${curScore.away} ${match.away}팀${curScorers.length > 0 ? ` · 득점 ${scorerList(curScorers)}` : ""}`}
               </p>
             )}
 
