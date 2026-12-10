@@ -7,7 +7,7 @@ import { Sheet } from "@/components/ui/Sheet";
 type CopyState = "idle" | "copied" | "failed";
 
 // 링크를 텍스트로 복사한다. 클립보드 API가 없거나 거부되면(카카오톡 인앱 등) 선택된 입력칸으로 execCommand를 시도한다
-async function copyText(text: string, input: HTMLInputElement | null): Promise<boolean> {
+export async function copyText(text: string, input: HTMLInputElement | null): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
