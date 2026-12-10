@@ -153,3 +153,41 @@ test("게시 즉시 반영: 게시하면 열린 보기 링크가 배너와 새 �
   await expect(banner).toHaveCount(0);
   await anon.close();
 });
+
+// 실시간 점수(Plan 4-A): 골은 게시 없이 열린 보기 링크에 바로 보이고, 게시 바는 그대로다
+test("보기 링크를 연 채 멤버가 골 기록 → 새로고침 없이 칩 1:0, 게시 바 변화 없음", async ({ page, browser }) => {
+  const { teamId, gameId } = await setupPublished("실시간 점수 FC");
+  const token = await readShareToken(gameId);
+
+  // 로그인하지 않은 보기 화면을 열어 둔다
+  const anon = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const view = await anon.newPage();
+  await view.goto(`${baseUrl()}/s/${token}`);
+  const chip1 = view.getByRole("navigation", { name: "쿼터 목록" }).getByRole("button", { name: /^1Q/ });
+  await expect(chip1).toBeVisible();
+  await expect(chip1).not.toContainText(":");
+  await expect(view.getByRole("region", { name: "결과 요약" })).toHaveCount(0);
+
+  // 멤버가 득점 화면에서 A팀 골을 기록한다
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/score`);
+  await page.getByRole("button", { name: /A팀 골/ }).click();
+  const first = page.getByRole("dialog", { name: "A팀 골 · 누가 넣었나요?" }).getByRole("button").first();
+  const scorer = (await first.textContent())!.trim();
+  await first.click();
+  await expect(page.getByText(`A팀 골 · ${scorer}`)).toBeVisible();
+
+  // 보기 화면: 새로고침 없이 칩·점수 줄·요약 카드가 바뀌고, 배너는 없다
+  await expect(chip1).toContainText("1:0");
+  await expect(chip1).toContainText("새로");
+  await expect(view.getByText(`A팀 1 : 0 B팀 · 득점 ${scorer}`)).toBeVisible();
+  await expect(view.getByRole("region", { name: "결과 요약" })).toContainText(`⚽ 득점왕 ${scorer} 1골`);
+  await expect(view.getByRole("status").filter({ hasText: "방금 라인업이 바뀌었어요" })).toHaveCount(0);
+
+  // 라인업 화면 게시 바: 골은 "게시 안 된 변경"이 아니다
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  const bar = page.getByRole("region", { name: "게시" });
+  await expect(bar).toContainText("✓ 최신 라인업이 게시됐어요");
+  await expect(bar).not.toContainText("게시 안 된 변경");
+  await anon.close();
+});

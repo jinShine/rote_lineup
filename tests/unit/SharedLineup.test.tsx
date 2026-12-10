@@ -3,6 +3,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SharedLineup } from "@/components/share/SharedLineup";
 import { parseShared, type SharedSnapshot } from "@/lib/game/snapshot";
+import type { SharedGoals } from "@/lib/game/sharedGoals";
 
 const snapshot: SharedSnapshot = {
   game: {
@@ -73,6 +74,54 @@ describe("SharedLineup(보기 링크)", () => {
   it("장소가 없으면 요약에서 뺀다", () => {
     render(<SharedLineup token="t" teamName="FC" snapshot={{ ...snapshot, game: { ...snapshot.game, venue: null } }} />);
     expect(screen.getByText("풋살 5대5 · 3팀")).toBeInTheDocument();
+  });
+});
+
+describe("SharedLineup 점수", () => {
+  const keyed: SharedSnapshot = { ...snapshot, matches: snapshot.matches.map((m, i) => ({ ...m, key: `k${i}` })) };
+  const goals: SharedGoals = {
+    k0: {
+      home: 2,
+      away: 1,
+      drawMarked: false,
+      scorers: [
+        { side: "A", name: "서동현" },
+        { side: "B", name: "김민수" },
+      ],
+    },
+  };
+
+  it('chip shows 2:1 and selected line "A팀 2 : 1 B팀 · 득점 서동현, 김민수"', async () => {
+    render(<SharedLineup token="t" teamName="FC" snapshot={keyed} goals={goals} />);
+    const nav = screen.getByRole("navigation", { name: "쿼터 목록" });
+    expect(within(nav).getByRole("button", { name: /1Q/ })).toHaveTextContent("2:1");
+    expect(within(nav).getByRole("button", { name: /2Q/ })).not.toHaveTextContent(":");
+    expect(screen.getByText("A팀 2 : 1 B팀 · 득점 서동현, 김민수")).toBeInTheDocument();
+    // 기록 없는 쿼터는 점수 줄이 없다
+    await userEvent.setup().click(within(nav).getByRole("button", { name: /2Q/ }));
+    expect(screen.queryByText(/B팀 \d+ : \d+ C팀/)).toBeNull();
+  });
+
+  it("득점자가 없으면 ' · 득점 …'을 뺀다", () => {
+    render(<SharedLineup token="t" teamName="FC" snapshot={keyed} goals={{ k0: { home: 1, away: 0, drawMarked: false, scorers: [] } }} />);
+    expect(screen.getByText("A팀 1 : 0 B팀")).toBeInTheDocument();
+  });
+
+  it("summary card only when any record", () => {
+    const { unmount } = render(<SharedLineup token="t" teamName="FC" snapshot={keyed} goals={{}} />);
+    expect(screen.queryByRole("region", { name: "결과 요약" })).toBeNull();
+    unmount();
+    render(<SharedLineup token="t" teamName="FC" snapshot={keyed} goals={goals} />);
+    const card = screen.getByRole("region", { name: "결과 요약" });
+    expect(card).toHaveTextContent("🏆 1위 A팀 1승 0무 0패 / 2위 C팀 0승 0무 0패 / 3위 B팀 0승 0무 1패");
+    // 동률이면 이름을 "·"로 잇는다
+    expect(card).toHaveTextContent("⚽ 득점왕 김민수·서동현 1골");
+  });
+
+  it("key 없는 옛 스냅샷은 기록 없음으로 그린다", () => {
+    render(<SharedLineup token="t" teamName="FC" snapshot={snapshot} goals={goals} />);
+    expect(screen.queryByRole("region", { name: "결과 요약" })).toBeNull();
+    expect(screen.queryByText(/2 : 1/)).toBeNull();
   });
 });
 

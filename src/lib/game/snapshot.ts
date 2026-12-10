@@ -18,6 +18,8 @@ export type SharedSnapshot = {
   attendees: { key: string; name: string; side: TeamLabel }[];
   matches: {
     order: number;
+    // 쿼터 키(match_key). get_shared_goals의 key와 같다. 키가 생기기 전의 게시본에는 없다
+    key?: string;
     home: TeamLabel;
     away: TeamLabel;
     slots: { key: string; role: "field" | "bench"; pos: string | null; x: number; d: number }[];
@@ -49,6 +51,7 @@ function isSnapshot(v: unknown): v is SharedSnapshot {
   return v.matches.every(
     (m) =>
       isObj(m) &&
+      (m.key === undefined || typeof m.key === "string") &&
       isLabel(m.home) &&
       isLabel(m.away) &&
       Array.isArray(m.slots) &&

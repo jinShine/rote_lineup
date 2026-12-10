@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
 import { SharedGameView } from "@/components/share/SharedGameView";
 import { sharedMetadata } from "@/lib/game/shareMeta";
+import { parseSharedGoals } from "@/lib/game/sharedGoals";
 import { sharedFromRpc } from "@/lib/game/snapshot";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -13,6 +14,13 @@ type Params = Promise<{ token: string }>;
 const loadShared = cache(async (token: string) => {
   const supabase = await createServerSupabase();
   return sharedFromRpc(await supabase.rpc("get_shared_game", { p_token: token }));
+});
+
+// 점수(get_shared_goals)는 게시 없이 바로 보인다. 읽기 오류면 기록 없음으로 그리고, 화면이 실시간으로 다시 맞춘다
+const loadGoals = cache(async (token: string) => {
+  const supabase = await createServerSupabase();
+  const { data, error } = await supabase.rpc("get_shared_goals", { p_token: token });
+  return (error ? null : parseSharedGoals(data)) ?? {};
 });
 
 // 카카오톡 미리보기: "{모임} · {12/11 (금)}" / "{구장} · {형식} 라인업". 검색에는 노출하지 않는다.
@@ -36,5 +44,6 @@ export default function SharedGamePage({ params }: { params: Params }) {
 async function Shared({ params }: { params: Params }) {
   await connection();
   const { token } = await params;
-  return <SharedGameView token={token} shared={await loadShared(token)} />;
+  const [shared, goals] = await Promise.all([loadShared(token), loadGoals(token)]);
+  return <SharedGameView token={token} shared={shared} goals={goals} />;
 }

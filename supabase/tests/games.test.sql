@@ -1220,8 +1220,10 @@ select is(
     {"key":"B1","name":"피3","side":"B"},{"key":"B2","name":"피4","side":"B"}]'::jsonb,
   '스냅샷 attendees: 팀·순서대로, 불투명 key, 제외된 참석자 없음'
 );
+-- 쿼터 key(match_key)는 scores_shared.test.sql에서 확인한다
 select is(
-  (select published_snapshot -> 'matches' from public.games where id = current_setting('t.pg')::uuid),
+  (select jsonb_agg(m - 'key') from public.games g, jsonb_array_elements(g.published_snapshot -> 'matches') m
+    where g.id = current_setting('t.pg')::uuid),
   '[{"order":0,"home":"A","away":"B","slots":[
      {"key":"A1","role":"field","pos":"GK","x":50,"d":0.5},
      {"key":"A2","role":"bench","pos":null,"x":50,"d":0.5},

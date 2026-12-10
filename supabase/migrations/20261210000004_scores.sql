@@ -223,3 +223,136 @@ $$;
 
 revoke execute on function public.mark_draw(uuid, boolean) from public, anon;
 grant execute on function public.mark_draw(uuid, boolean) to authenticated;
+
+
+-- ───────────────────────── 보기 링크 실시간 점수 ─────────────────────────
+-- 골은 게시 없이 보기 링크에 바로 보인다. 보기 링크는 "점수 바뀜" 신호를 받으면 get_shared_goals만 다시 읽는다.
+--   * match_key(내부): 쿼터 id에서 만든 불투명 키. 게시본 스냅샷과 get_shared_goals가 같은 키로 쿼터를 맞춘다(uuid는 내보내지 않는다)
+--   * publish_game(갱신): 스냅샷 matches 원소에 key를 넣는다. 그 밖은 그대로
+--   * get_shared_goals(공개 읽기): 쿼터별 유효 골 수·무승부 표시·득점자 이름. uuid·기록자 이름은 담지 않는다
+create function public.match_key(p_match uuid)
+returns text
+language sql
+immutable
+as $$
+  select left(md5('rote-match:' || p_match::text), 10);
+$$;
+
+revoke execute on function public.match_key(uuid) from public, anon, authenticated;
+
+create or replace function public.publish_game(p_game uuid)
+returns timestamptz
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_at   timestamptz := now();
+  v_snap jsonb;
+begin
+  perform public.lock_game_for_member(p_game);
+
+  if not public.is_game_drawn(p_game) then
+    raise exception 'not_drawn';
+  end if;
+
+  with att as (
+    -- 팀 안 순번으로 key를 만든다(side_order가 겹치거나 비어도 유일하도록 row_number)
+    select a.id, a.name_snapshot as name, s.label as side,
+           row_number() over (partition by s.label order by a.side_order nulls last, a.created_at, a.id) as rn
+      from public.attendees a
+      join public.sides s on s.id = a.side_id
+     where a.game_id = p_game and a.excluded_at is null
+  ), k as (
+    select att.*, att.side || att.rn as key from att
+  )
+  select jsonb_build_object(
+    'game', (
+      select jsonb_build_object(
+        'starts_at', g.starts_at, 'venue', g.venue, 'sport', g.sport, 'period_mode', g.period_mode,
+        'format', g.format, 'team_count', g.team_count, 'quarter_minutes', g.quarter_minutes,
+        -- 게시한 멤버의 표시 이름(없으면 null). 이름 외 식별자는 담지 않는다
+        'published_by_name', (
+          select tm.display_name from public.team_members tm
+           where tm.team_id = g.team_id and tm.user_id = auth.uid()
+        )
+      ) from public.games g where g.id = p_game
+    ),
+    'attendees', coalesce((
+      select jsonb_agg(jsonb_build_object('key', k.key, 'name', k.name, 'side', k.side) order by k.side, k.rn)
+        from k
+    ), '[]'::jsonb),
+    'matches', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'order', m.order_index, 'key', public.match_key(m.id), 'home', h.label, 'away', w.label,
+               'slots', coalesce((
+                 select jsonb_agg(jsonb_build_object(
+                          'key', k.key, 'role', p.role, 'pos', p.position_label, 'x', p.x, 'd', p.d
+                        ) order by k.side, k.rn)
+                   from public.placements p
+                   join k on k.id = p.attendee_id
+                  where p.match_id = m.id
+               ), '[]'::jsonb)
+             ) order by m.order_index)
+        from public.matches m
+        join public.sides h on h.id = m.home_side_id
+        join public.sides w on w.id = m.away_side_id
+       where m.game_id = p_game
+    ), '[]'::jsonb)
+  ) into v_snap;
+
+  update public.games
+     set published_snapshot = v_snap,
+         published_rev = draft_rev,
+         status = 'published',
+         published_at = v_at
+   where id = p_game;
+
+  return v_at;
+end;
+$$;
+
+create function public.get_shared_goals(p_token text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_game   uuid;
+  v_closed boolean;
+begin
+  select g.id, g.share_closed into v_game, v_closed
+    from public.games g where g.share_token = p_token;
+  if not found then
+    return null;
+  end if;
+  if v_closed then
+    return jsonb_build_object('closed', true);
+  end if;
+  return jsonb_build_object('matches', coalesce((
+    select jsonb_agg(jsonb_build_object(
+             'key', public.match_key(m.id),
+             'home', (select count(*) from public.goals x
+                       where x.match_id = m.id and x.side_id = m.home_side_id and x.voided_at is null)::int,
+             'away', (select count(*) from public.goals x
+                       where x.match_id = m.id and x.side_id = m.away_side_id and x.voided_at is null)::int,
+             'draw_marked', m.draw_marked,
+             -- 득점자를 아는 유효 골만, 기록 순서대로
+             'scorers', coalesce((
+               select jsonb_agg(jsonb_build_object('side', s.label, 'name', x.scorer_name_snapshot)
+                                order by x.created_at, x.id)
+                 from public.goals x
+                 join public.sides s on s.id = x.side_id
+                where x.match_id = m.id and x.voided_at is null and x.scorer_name_snapshot is not null
+             ), '[]'::jsonb)
+           ) order by m.order_index)
+      from public.matches m
+     where m.game_id = v_game
+  ), '[]'::jsonb));
+end;
+$$;
+
+revoke execute on function public.get_shared_goals(text) from public;
+grant execute on function public.get_shared_goals(text) to anon, authenticated;

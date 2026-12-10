@@ -9,6 +9,8 @@ import { TeamBadge } from "@/components/ui/TeamBadge";
 import { isBigFormat } from "@/lib/game/formats";
 import { formatGameDate } from "@/lib/game/datetime";
 import { periodLabel } from "@/lib/game/periods";
+import { chipScore, matchScore, standings, topScorers } from "@/lib/game/score";
+import { toScoredMatches, type SharedGoals } from "@/lib/game/sharedGoals";
 import type { SharedSnapshot } from "@/lib/game/snapshot";
 import { findMe, saveMe, useStoredMe } from "@/lib/game/whoAmI";
 import type { TeamLabel } from "@/lib/teamColors";
@@ -19,6 +21,9 @@ const FRESH_MS = 3000;
 
 // 방금 받은 게시(배너·"새로" 배지). id는 게시 리비전
 export type LineupNews = { id: number; text: string; changed: string[]; by: string | null };
+// 방금 바뀐 점수("새로" 배지만, 배너 없음). keys는 바뀐 쿼터 key
+export type ScoreNews = { id: number; keys: string[] };
+const TEAMS: TeamLabel[] = ["A", "B", "C"];
 
 // 보기 링크(/s/{token}) 본문. 게시본 스냅샷만 받아 읽기 전용으로 그린다(데이터를 직접 읽지 않는다)
 export function SharedLineup({
@@ -27,12 +32,16 @@ export function SharedLineup({
   snapshot,
   news = null,
   onDismissNews,
+  goals = {},
+  scoreNews = null,
 }: {
   token: string;
   teamName: string;
   snapshot: SharedSnapshot;
   news?: LineupNews | null;
   onDismissNews?: () => void;
+  goals?: SharedGoals;
+  scoreNews?: ScoreNews | null;
 }) {
   const { game } = snapshot;
   const matches = [...snapshot.matches].sort((a, b) => a.order - b.order);
@@ -57,13 +66,31 @@ export function SharedLineup({
     const t = setTimeout(() => setFadedId(news.id), FRESH_MS);
     return () => clearTimeout(t);
   }, [news]);
+  // 점수 "새로" 배지도 3초
+  const [fadedScoreId, setFadedScoreId] = useState<number | null>(null);
+  useEffect(() => {
+    if (!scoreNews) return;
+    const t = setTimeout(() => setFadedScoreId(scoreNews.id), FRESH_MS);
+    return () => clearTimeout(t);
+  }, [scoreNews]);
 
   const cur = Math.min(picked ?? me?.periods[0]?.index ?? 0, Math.max(0, matches.length - 1));
   const quarters: QuarterMatch[] = matches.map((m, i) => ({ id: `q${i}`, home: m.home, away: m.away }));
-  const fresh =
-    news && fadedId !== news.id
-      ? matches.flatMap((_, i) => (news.changed.includes(periodLabel(game.period_mode, i, matches.length)) ? [i] : []))
-      : [];
+  const fresh = matches.flatMap((m, i) =>
+    (news && fadedId !== news.id && news.changed.includes(periodLabel(game.period_mode, i, matches.length))) ||
+    (scoreNews && fadedScoreId !== scoreNews.id && m.key !== undefined && scoreNews.keys.includes(m.key))
+      ? [i]
+      : [],
+  );
+  // 점수(쿼터 순서는 matches와 같다)
+  const scored = toScoredMatches(snapshot, goals);
+  const hasRecord = scored.some((m) => matchScore(m));
+  const rows = hasRecord ? standings(TEAMS.slice(0, game.team_count), scored) : [];
+  const scorers = topScorers(scored.flatMap((m) => m.goals), Number.MAX_SAFE_INTEGER);
+  const kings = scorers.filter((s) => s.goals === scorers[0]?.goals);
+  const curScored = scored[cur];
+  const curScore = curScored ? matchScore(curScored) : null;
+  const curScorers = curScored?.goals.flatMap((g) => (g.scorerName ? [g.scorerName] : [])) ?? [];
   const match = matches[cur];
   const big = isBigFormat(game.format);
   const mine = me && match && (me.side === match.home || me.side === match.away) ? me.side : null;
@@ -134,6 +161,17 @@ export function SharedLineup({
         <h1 className="m-0 text-[22px] font-extrabold tracking-[-0.5px]">{formatGameDate(game.starts_at)}</h1>
         <p className="mb-3.5 mt-1 text-[13px] text-sub">{summary}</p>
 
+        {hasRecord && (
+          <section aria-label="결과 요약" className="mb-3.5 rounded-2xl border border-line bg-card px-3.5 py-2.5 text-[13px] leading-[1.6]">
+            <p className="m-0 font-bold">🏆 {rows.map((r, i) => `${i + 1}위 ${r.team}팀 ${r.w}승 ${r.d}무 ${r.l}패`).join(" / ")}</p>
+            {kings.length > 0 && (
+              <p className="m-0 text-sub">
+                ⚽ 득점왕 {kings.map((k) => k.name).join("·")} {kings[0].goals}골
+              </p>
+            )}
+          </section>
+        )}
+
         {me && (
           <section aria-label="내 출전" className="mb-3.5 rounded-2xl border border-line bg-card px-3.5 pb-3 pt-2.5">
             <div className="flex items-center gap-2">
@@ -185,6 +223,7 @@ export function SharedLineup({
           periodMode={game.period_mode}
           onSelect={goTo}
           fresh={fresh}
+          scores={scored.map(chipScore)}
         />
 
         {match && (
@@ -202,6 +241,12 @@ export function SharedLineup({
                 <TeamBadge label={match.away} />
               </span>
             </div>
+
+            {curScore && (
+              <p className="mx-0.5 mb-2 mt-0 text-center text-sm font-extrabold tabular-nums">
+                {`${match.home}팀 ${curScore.home} : ${curScore.away} ${match.away}팀${curScorers.length > 0 ? ` · 득점 ${curScorers.join(", ")}` : ""}`}
+              </p>
+            )}
 
             {big && <TeamViewToggle home={match.home} away={match.away} value={view} onChange={setViewPref} />}
 

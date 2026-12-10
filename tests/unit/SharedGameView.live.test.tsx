@@ -5,7 +5,7 @@ import type { SharedResult, SharedSnapshot } from "@/lib/game/snapshot";
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 
 // 가짜 Realtime 채널과 RPC. 테스트가 신호를 직접 보낸다
-type Listener = (msg: { payload?: unknown }) => void;
+type Listener = { event: string; cb: (msg: { payload?: unknown }) => void };
 const rt = {
   listeners: [] as Listener[],
   onStatus: null as null | ((s: string) => void),
@@ -18,8 +18,8 @@ vi.mock("@/lib/supabase/browser", () => ({
     channel: (topic: string) => {
       rt.topics.push(topic);
       const ch = {
-        on: (_t: string, _f: unknown, cb: Listener) => {
-          rt.listeners.push(cb);
+        on: (_t: string, filter: { event: string }, cb: Listener["cb"]) => {
+          rt.listeners.push({ event: filter.event, cb });
           return ch;
         },
         subscribe: (cb: (s: string) => void) => {
@@ -76,11 +76,15 @@ const rpcOk = (rev: number, snapshot: SharedSnapshot) => ({
   error: null,
 });
 
-const signal = async (payload: unknown) => {
+const signal = async (payload: unknown, event = "published") => {
   await act(async () => {
-    rt.listeners.forEach((l) => l({ payload }));
+    rt.listeners.filter((l) => l.event === event).forEach((l) => l.cb({ payload }));
   });
 };
+// 이름별 RPC 호출 수
+const calls = (name: string) => rt.rpc.mock.calls.filter((c) => c[0] === name).length;
+// get_shared_goals 응답
+const rpcGoals = (matches: unknown[]) => ({ data: { matches }, error: null });
 const chip = (name: RegExp) => within(screen.getByRole("navigation", { name: "쿼터 목록" })).getByRole("button", { name });
 const BANNER = "방금 라인업이 바뀌었어요 · 2Q 배치 변경 (박서진님)";
 
@@ -112,6 +116,8 @@ describe("보기 링크 게시 즉시 반영", () => {
 
     await signal({ rev: 4 });
     expect(rt.rpc).toHaveBeenCalledWith("get_shared_game", { p_token: "tok" });
+    // 새 게시본이면 쿼터가 바뀌었을 수 있어 점수도 다시 읽는다
+    expect(calls("get_shared_goals")).toBe(1);
     expect(screen.getByRole("status")).toHaveTextContent(BANNER);
     expect(chip(/2Q/)).toHaveTextContent("새로");
     expect(chip(/1Q/)).not.toHaveTextContent("새로");
@@ -132,7 +138,7 @@ describe("보기 링크 게시 즉시 반영", () => {
     rt.rpc.mockResolvedValue(rpcOk(4, { ...v1, game: { ...game, published_by_name: "박서진" } }));
     render(<SharedGameView token="tok" shared={ok(3, v1)} />);
     await signal({ rev: 4 });
-    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(calls("get_shared_game")).toBe(1);
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -156,7 +162,7 @@ describe("보기 링크 게시 즉시 반영", () => {
     rt.rpc.mockResolvedValue({ data: null, error: { message: "fetch failed" } });
     render(<SharedGameView token="tok" shared={ok(3, v1)} />);
     await signal({ rev: 9 });
-    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(calls("get_shared_game")).toBe(1);
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByText("잠시 연결이 어려워요")).toBeNull();
     expect(screen.getByRole("region", { name: "내 출전" })).toBeInTheDocument();
@@ -180,21 +186,21 @@ describe("보기 링크 게시 즉시 반영", () => {
     await signal({ rev: 4 });
     await signal({ rev: 5 });
     await signal({ rev: 6 });
-    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(calls("get_shared_game")).toBe(1);
     await act(async () => {
       resolve(rpcOk(4, v2));
     });
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
-    expect(rt.rpc).toHaveBeenCalledTimes(2);
+    expect(calls("get_shared_game")).toBe(2);
   });
 
   it("받은 게시본이 지금 것보다 오래됐으면 바꾸지 않는다", async () => {
     rt.rpc.mockResolvedValue(rpcOk(3, v2));
     render(<SharedGameView token="tok" shared={ok(3, v1)} />);
     await signal({ rev: 99 });
-    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(calls("get_shared_game")).toBe(1);
     expect(screen.queryByRole("status")).toBeNull();
   });
 
@@ -211,7 +217,8 @@ describe("보기 링크 게시 즉시 반영", () => {
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(calls("get_shared_game")).toBe(1);
+    expect(calls("get_shared_goals")).toBe(1);
     expect(screen.getByRole("status")).toHaveTextContent(BANNER);
     vis.mockRestore();
   });
@@ -223,7 +230,8 @@ describe("보기 링크 게시 즉시 반영", () => {
     await act(async () => {
       rt.onStatus?.("SUBSCRIBED");
     });
-    expect(rt.rpc).toHaveBeenCalledTimes(1);
+    expect(calls("get_shared_game")).toBe(1);
+    expect(calls("get_shared_goals")).toBe(1);
   });
 
   it("공유가 닫히면 닫힘 안내로 바뀐다", async () => {
@@ -252,5 +260,41 @@ describe("보기 링크 게시 즉시 반영", () => {
     render(<SharedGameView token="tok" shared={ok(3, v1)} />);
     await signal({ rev: 4 });
     expect(screen.getByRole("status")).toHaveTextContent(/^방금 라인업이 바뀌었어요 · 2Q 배치 변경닫기$/);
+  });
+
+  it("scored signal refetches goals without banner", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const keyed: SharedSnapshot = { ...v1, matches: v1.matches.map((x, i) => ({ ...x, key: `k${i}` })) };
+    rt.rpc.mockResolvedValue(rpcGoals([{ key: "k1", home: 1, away: 0, draw_marked: false, scorers: [{ side: "A", name: "김민수" }] }]));
+    render(<SharedGameView token="tok" shared={ok(3, keyed)} goals={{}} />);
+    expect(chip(/2Q/)).not.toHaveTextContent("1:0");
+
+    await signal({}, "scored");
+    expect(rt.rpc).toHaveBeenCalledWith("get_shared_goals", { p_token: "tok" });
+    expect(calls("get_shared_game")).toBe(0);
+    expect(chip(/2Q/)).toHaveTextContent("1:0");
+    expect(chip(/2Q/)).toHaveTextContent("새로");
+    expect(chip(/1Q/)).not.toHaveTextContent("새로");
+    expect(screen.queryByText(/방금 라인업이 바뀌었어요/)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    await act(async () => {
+      vi.advanceTimersByTime(3100);
+    });
+    expect(chip(/2Q/)).not.toHaveTextContent("새로");
+  });
+
+  it("점수 신호가 몰려도 1초에 한 번만 다시 읽는다", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    rt.rpc.mockResolvedValue(rpcGoals([]));
+    render(<SharedGameView token="tok" shared={ok(3, v1)} goals={{}} />);
+    await signal({}, "scored");
+    await signal({}, "scored");
+    await signal({}, "scored");
+    expect(calls("get_shared_goals")).toBe(1);
+    await act(async () => {
+      vi.advanceTimersByTime(1100);
+    });
+    expect(calls("get_shared_goals")).toBe(2);
   });
 });
