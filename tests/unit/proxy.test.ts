@@ -7,7 +7,7 @@ const matches = (url: string) => unstable_doesMiddlewareMatch({ config, url });
 
 describe("proxy matcher", () => {
   it("세션 갱신이 필요한 모든 페이지에서 실행된다", () => {
-    for (const url of ["/", "/join/abc123", "/s/abc123", "/t/x", "/t/x/members", "/teams/new", "/auth/after-login"]) {
+    for (const url of ["/", "/join/abc123", "/s/abc123", "/t/x", "/t/x/members", "/teams/new", "/auth/after-login", "/try", "/try/publish"]) {
       expect(matches(url), url).toBe(true);
     }
   });

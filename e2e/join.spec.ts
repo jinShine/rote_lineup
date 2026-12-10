@@ -115,7 +115,8 @@ test("내보낸 멤버는 모임에 들어갈 수 없다", async ({ browser }) =
   await expect(owner.getByText("멤버박님을 내보냈어요")).toBeVisible();
 
   await page.goto(`/t/${teamId}`);
-  await page.waitForURL(/\/$/);
+  // /로 보낸 뒤 proxy가 after-login으로 넘기므로 이 모임만 아니면 된다
+  await page.waitForURL((url) => url.pathname !== `/t/${teamId}`);
   // 현재 토큰으로도 다시 들어오지 못한다
   await page.goto(`/join/${token}`);
   await expect(page.getByText("만료된 초대 링크예요")).toBeVisible();

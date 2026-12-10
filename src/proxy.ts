@@ -1,8 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-
-// 로그인이 필요한 경로. 세션이 없으면 /로 보낸다
-const PROTECTED = /^\/(t|teams)(\/|$)/;
+import { guardRedirect } from "@/lib/auth-redirects";
 
 // Next 16에서 middleware는 proxy로 이름이 바뀌었다.
 // 정적 파일을 뺀 모든 요청에서 세션을 갱신하고 새 쿠키를 응답에 싣는다.
@@ -30,8 +28,10 @@ export async function proxy(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const user = data?.claims ?? null;
 
-  if (!user && PROTECTED.test(request.nextUrl.pathname)) {
-    const redirect = NextResponse.redirect(new URL("/", request.url));
+  // 보호 경로 + 비로그인 → /?next=…, 로그인한 채 / → after-login
+  const target = guardRedirect(request.nextUrl, !!user);
+  if (target) {
+    const redirect = NextResponse.redirect(new URL(target, request.url));
     // 갱신 과정에서 설정된 쿠키(삭제 포함)를 유지한다
     response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
     return redirect;

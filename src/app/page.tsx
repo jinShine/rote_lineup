@@ -1,4 +1,5 @@
-import { KakaoButton } from "@/components/auth/KakaoButton";
+import { Suspense } from "react";
+import { LandingActions, LandingActionsView } from "@/components/auth/LandingActions";
 
 // 팀 A/B 말 위치 [x, y]
 const TEAM_A = [[60, 40], [160, 40], [110, 62]];
@@ -41,7 +42,9 @@ export default function Landing() {
       </div>
       {/* 그림은 설명 바로 아래, 버튼은 다른 화면처럼 맨 아래 */}
       <div className="min-h-6 flex-1" />
-      <KakaoButton next="/auth/after-login" />
+      <Suspense fallback={<LandingActionsView next={null} login={null} />}>
+        <LandingActions />
+      </Suspense>
       <p className="mt-3.5 text-center text-xs text-sub">
         초대 링크를 받으셨나요? 받은 링크를 그대로 열면 바로 들어갈 수 있어요.
       </p>

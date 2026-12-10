@@ -30,8 +30,10 @@ test("모임 이름이 비어 있으면 인라인 오류를 보여준다", async
   await expect(page).toHaveURL(/\/teams\/new$/);
 });
 
-test("읽을 수 없는 모임 홈은 /로 보낸다", async ({ page }) => {
+test("읽을 수 없는 모임 홈은 /를 거쳐 내 모임으로 보낸다", async ({ page }) => {
   await loginAs(page, "member");
   await page.goto("/t/00000000-0000-0000-0000-000000000000");
-  await expect(page).toHaveURL(/\/$/);
+  // 로그인한 채 /에 오면 proxy가 after-login(최근 모임 또는 모임 만들기)으로 보낸다
+  await expect(page).toHaveURL(/\/(t\/[0-9a-f-]+|teams\/new)$/);
+  await expect(page).not.toHaveURL(/\/t\/00000000-0000-0000-0000-000000000000$/);
 });
