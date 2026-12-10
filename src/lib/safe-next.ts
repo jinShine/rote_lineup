@@ -6,7 +6,10 @@ function sameSitePath(next: string | null): string | null {
   // URL 파서는 탭·개행을 제거하므로 실제로 해석해서 origin이 바뀌는지 확인한다
   const u = new URL(next, "http://x");
   if (u.origin !== "http://x") return null;
-  return u.pathname + u.search + u.hash;
+  const path = u.pathname + u.search + u.hash;
+  // "/.//evil.com"·"/%2e//evil.com"은 점 세그먼트 정규화 뒤 "//evil.com"이 되므로 정규화한 결과도 다시 검사한다
+  if (path.startsWith("//") || path.startsWith("/\\")) return null;
+  return path;
 }
 
 // 로그인 뒤 돌아갈 앱 안 경로. /auth/* (콜백·after-login)는 되돌이 고리를 막기 위해 거부한다

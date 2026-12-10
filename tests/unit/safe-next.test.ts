@@ -12,6 +12,14 @@ describe("safeNext", () => {
   );
 });
 
+// 점 세그먼트 정규화 뒤 //evil.com이 되는 입력(open redirect)
+const DOT_SEGMENT = ["/.//evil.com", "/..//evil.com", "/%2e//evil.com", "/%2E%2E//evil.com", "/./\\evil.com"];
+
+describe("dot-segment normalization", () => {
+  it.each(DOT_SEGMENT)("safeNext %j 는 거부", (v) => expect(safeNext(v)).toBe(FALLBACK));
+  it.each(DOT_SEGMENT)("internalPath %j 는 null", (v) => expect(internalPath(v)).toBeNull());
+});
+
 describe("internalPath", () => {
   it("internalPath rejects //x, /\\x, /auth/after-login and returns /t/x?y=1", () => {
     expect(internalPath("//x")).toBeNull();
