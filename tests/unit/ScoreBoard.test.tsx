@@ -14,8 +14,31 @@ vi.mock("@/features/games/score-actions", () => ({
   markDraw: (...a: unknown[]) => markDraw(...a),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh }) }));
+// 서버 다시 읽기용 가짜 브라우저 클라이언트. server가 null이면 읽기 실패(오류)로 답한다.
+// 쿼리 체인(select·eq·order)은 자기 자신을 돌려주고, await·maybeSingle에서 결과를 낸다
+type Db = { draftRev: number; goals: Record<string, unknown>[]; matches: { id: string; draw_marked: boolean }[] };
+let server: Db | null = null;
+let failWith: Error | null = null;
+const fromCalls = vi.fn();
+function fakeFrom(table: string) {
+  fromCalls(table);
+  const result = () => {
+    if (failWith) return Promise.reject(failWith);
+    if (!server) return Promise.resolve({ data: null, error: { message: "offline" } });
+    const data = table === "games" ? { draft_rev: server.draftRev } : table === "goals" ? server.goals : server.matches;
+    return Promise.resolve({ data, error: null });
+  };
+  const b = {
+    select: () => b,
+    eq: () => b,
+    order: () => b,
+    maybeSingle: result,
+    then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => result().then(ok, bad),
+  };
+  return b;
+}
+vi.mock("@/lib/supabase/browser", () => ({ createBrowserSupabase: () => ({ from: (t: string) => fakeFrom(t) }) }));
 // 구독은 이 테스트의 관심 밖이다(신호 처리는 realtime 테스트가 본다)
-vi.mock("@/lib/supabase/browser", () => ({ createBrowserSupabase: () => ({}) }));
 vi.mock("@/lib/realtime", () => ({ subscribeGame: () => () => {} }));
 
 import { ScoreBoard, type GoalView } from "@/components/game/ScoreBoard";
@@ -39,6 +62,7 @@ const props = (over: Partial<P> = {}): P => ({
   roles: { m0: { a3: "bench", a1: "field", a2: "field", a4: "field", b1: "field" } },
   goals: [],
   serverRev: 5,
+  draftRev: 3,
   shareToken: "tok",
   resultHref: "/result",
   ...over,
@@ -66,6 +90,9 @@ beforeEach(() => {
   voidGoal.mockReset();
   markDraw.mockReset();
   refresh.mockReset();
+  fromCalls.mockReset();
+  server = null;
+  failWith = null;
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -100,16 +127,62 @@ describe("ScoreBoard", () => {
     expect(names).toEqual(["김민수", "이준호", "정하늘벤치", "모름"]);
   });
 
-  it("records a goal online with toast and refresh", async () => {
+  it("records a goal online with toast and re-reads server goals without router.refresh", async () => {
     addGoal.mockResolvedValue({ ok: true, data: { goalId: "g-new" } });
     const user = setup();
     await user.click(goalButton("A"));
+    // 보낸 뒤 다시 읽으면 기록자·중복 표시가 서버 값으로 채워진다
+    server = {
+      draftRev: 3,
+      goals: [
+        {
+          id: "g-new",
+          match_id: "m0",
+          side_id: "sa",
+          scorer_name_snapshot: "김민수",
+          recorded_by_name: "박서진",
+          maybe_duplicate: true,
+          created_at: new Date().toISOString(),
+          voided_at: null,
+          client_op_id: "op-x",
+        },
+      ],
+      matches: [{ id: "m0", draw_marked: false }],
+    };
     await user.click(screen.getByRole("button", { name: "김민수" }));
     expect(await screen.findByText("A팀 골 · 김민수")).toBeInTheDocument();
     expect(addGoal).toHaveBeenCalledTimes(1);
     expect(addGoal.mock.calls[0][0]).toMatchObject({ matchId: "m0", sideId: "sa", scorerId: "a1" });
-    expect(refresh).toHaveBeenCalled();
+    expect(await screen.findByText("중복일 수 있어요")).toBeInTheDocument();
+    expect(screen.getByText(/박서진님 기록/)).toBeInTheDocument();
+    expect(fromCalls).toHaveBeenCalledWith("goals");
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.getAllByText("김민수")).toHaveLength(1);
     expect(screen.getByTestId("score")).toHaveTextContent("1 : 0");
+  });
+
+  it("a failed re-read keeps the current state and does not call router.refresh", async () => {
+    voidGoal.mockResolvedValue({ ok: true, data: undefined });
+    failWith = new TypeError("Failed to fetch");
+    const user = setup(props({ goals: [goal()] }));
+    await user.click(screen.getByRole("button", { name: "무효" }));
+    expect(voidGoal).toHaveBeenCalledWith(expect.any(String), true);
+    await vi.waitFor(() => expect(fromCalls).toHaveBeenCalledWith("goals"));
+    // 읽기 실패: 무효로 바꾼 지금 화면을 그대로 둔다
+    await act(async () => {});
+    expect(screen.getByText("무효")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "복구" })).toBeInTheDocument();
+    expect(screen.getByTestId("score")).toHaveTextContent("0 : 0");
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("re-read with a changed draft_rev (lineup changed) asks for the page again", async () => {
+    markDraw.mockResolvedValue({ ok: true, data: undefined });
+    server = { draftRev: 4, goals: [], matches: [{ id: "m0", draw_marked: true }] };
+    const user = setup();
+    await user.click(screen.getByRole("button", { name: "0:0 무승부로 기록" }));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("0:0 무승부로 기록됨")).toBeInTheDocument();
   });
 
   it("shows 전송 대기 and offline toast when offline", async () => {

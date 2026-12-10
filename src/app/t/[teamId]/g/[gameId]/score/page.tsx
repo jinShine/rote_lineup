@@ -119,6 +119,7 @@ async function Score({ params }: { params: Params }) {
       roles={roles}
       goals={goals}
       serverRev={game.draft_rev + game.score_rev}
+      draftRev={game.draft_rev}
       shareToken={game.share_token}
       resultHref={`/t/${teamId}/g/${gameId}/result`}
     />

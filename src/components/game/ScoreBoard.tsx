@@ -21,6 +21,7 @@ import { reasonCopy } from "@/lib/reason-copy";
 import { subscribeGame } from "@/lib/realtime";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 import { TEAM_COLORS, type TeamLabel } from "@/lib/teamColors";
+import type { SupabaseClient } from "@supabase/supabase-js";
 
 export type GoalView = {
   id: string;
@@ -50,6 +51,8 @@ type Props = {
   goals: GoalView[];
   // draft_rev + score_rev. 바뀌면 서버 골·무승부 표시로 다시 맞춘다
   serverRev: number;
+  // draft_rev(라인업 리비전). 다시 읽은 값이 이것과 다르면 라인업이 바뀐 것이라 페이지를 새로 받는다
+  draftRev: number;
   shareToken: string;
   resultHref: string;
 };
@@ -94,6 +97,43 @@ function useNow(): Date | null {
 
 const drawnOf = (matches: ScoreMatch[]) => Object.fromEntries(matches.map((m) => [m.id, m.drawMarked]));
 
+type GoalRow = {
+  id: string;
+  match_id: string;
+  side_id: string;
+  scorer_name_snapshot: string | null;
+  recorded_by_name: string | null;
+  maybe_duplicate: boolean;
+  created_at: string;
+  voided_at: string | null;
+  client_op_id: string;
+};
+type ServerScores = { draftRev: number | null; goals: GoalRow[]; drawn: Record<string, boolean> };
+
+// 골·무승부 표시·라인업 리비전을 브라우저 클라이언트로 읽는다(RLS: 멤버만). 읽지 못하면 null(화면은 지금 값을 둔다)
+async function fetchScores(supabase: SupabaseClient, gameId: string): Promise<ServerScores | null> {
+  try {
+    const [game, goals, matches] = await Promise.all([
+      supabase.from("games").select("draft_rev").eq("id", gameId).maybeSingle(),
+      supabase
+        .from("goals")
+        .select("id, match_id, side_id, scorer_name_snapshot, recorded_by_name, maybe_duplicate, created_at, voided_at, client_op_id")
+        .eq("game_id", gameId)
+        .order("created_at")
+        .order("id"),
+      supabase.from("matches").select("id, draw_marked").eq("game_id", gameId),
+    ]);
+    if (game.error || goals.error || matches.error || !goals.data || !matches.data) return null;
+    return {
+      draftRev: (game.data as { draft_rev: number } | null)?.draft_rev ?? null,
+      goals: goals.data as GoalRow[],
+      drawn: Object.fromEntries((matches.data as { id: string; draw_marked: boolean }[]).map((m) => [m.id, m.draw_marked])),
+    };
+  } catch {
+    return null;
+  }
+}
+
 // 득점 기록 화면(설계 §5.2, 프로토타입 v3 goal). 골 추가는 항상 기기 큐를 거쳐 끊겨도 잃지 않는다
 export function ScoreBoard(props: Props) {
   const { gameId, teamId, periodMode, matches, players, roles, shareToken, resultHref } = props;
@@ -115,12 +155,16 @@ export function ScoreBoard(props: Props) {
   const selectedId = matches[cur]?.id;
   // 이 화면에서 저장한 골 id → 저장한 시각
   const savedAt = useRef(new Map<string, number>());
-  useServerRev(props.serverRev, () => {
-    const known = new Set(props.goals.map((g) => g.id));
+  // 서버 골·무승부 표시로 맞춘다. 막 저장한 내 골은 서버 값에 아직 없어도 잠시 지킨다
+  const applyServer = (serverGoals: GoalView[], serverDrawn: Record<string, boolean>) => {
+    const known = new Set(serverGoals.map((g) => g.id));
     const t = Date.now();
     for (const [id, at] of savedAt.current) if (known.has(id) || t - at > KEEP_SAVED_MS) savedAt.current.delete(id);
-    setGoals((prev) => [...props.goals, ...prev.filter((g) => savedAt.current.has(g.id) && !known.has(g.id))]);
-    setDrawn(drawnOf(props.matches));
+    setGoals((prev) => [...serverGoals, ...prev.filter((g) => savedAt.current.has(g.id) && !known.has(g.id))]);
+    setDrawn(serverDrawn);
+  };
+  useServerRev(props.serverRev, () => {
+    applyServer(props.goals, drawnOf(props.matches));
     const kept = selectedId ? props.matches.findIndex((m) => m.id === selectedId) : -1;
     setCur((c) => (kept >= 0 ? kept : Math.min(c, Math.max(0, props.matches.length - 1))));
   });
@@ -129,11 +173,44 @@ export function ScoreBoard(props: Props) {
   // 다른 화면으로 가서 이 화면이 숨겨지면(Activity) 득점자 시트를 닫는다
   useLayoutEffect(() => () => setTeam(null), []);
 
-  // 서버 값을 다시 받는다. 끊겨 있으면 하지 않는다: RSC 요청이 실패하면 Next가 브라우저 이동으로 넘어가
-  // 오프라인 오류 화면이 뜬다(다시 연결되면 큐 flush·구독 재연결이 다시 부른다)
-  const refresh = () => {
-    if (navigator.onLine) router.refresh();
+  // 서버 골·무승부 표시를 다시 읽는다. router.refresh는 쓰지 않는다: 도는 중에 연결이 끊기면 Next가 브라우저 이동으로
+  // 넘어가 오프라인 오류 화면이 뜬다. 브라우저 클라이언트로 읽고, 실패하면 지금 값을 둔다(다시 연결되면 큐 flush·구독
+  // 재연결이 다시 부른다). 라인업이 바뀌었을 때(draft_rev)만 페이지를 새로 받는다(쿼터·선수가 달라졌다)
+  const fetchSeq = useRef(0);
+  const draftRevRef = useRef(props.draftRev);
+  useEffect(() => {
+    draftRevRef.current = props.draftRev;
+  }, [props.draftRev]);
+  const resync = async () => {
+    if (!navigator.onLine) return;
+    const mine = ++fetchSeq.current;
+    const res = await fetchScores(createBrowserSupabase(), gameId);
+    // 실패했거나 더 나중에 시작한 읽기가 있으면 버린다(늦게 도착한 옛 값이 새 값을 덮지 않게)
+    if (!res || mine !== fetchSeq.current) return;
+    applyServer(
+      res.goals.flatMap((g) => {
+        const side = labelOfSide(g.match_id, g.side_id);
+        return side
+          ? [
+              {
+                id: g.id,
+                matchId: g.match_id,
+                side,
+                scorerName: g.scorer_name_snapshot,
+                recordedByName: g.recorded_by_name,
+                createdAt: g.created_at,
+                voided: g.voided_at !== null,
+                maybeDuplicate: g.maybe_duplicate,
+                clientOpId: g.client_op_id,
+              },
+            ]
+          : [];
+      }),
+      res.drawn,
+    );
+    if (res.draftRev !== null && res.draftRev !== draftRevRef.current && navigator.onLine) router.refresh();
   };
+  const reread = () => void resync();
 
   // ───── 골 큐 ─────
   const queueRef = useRef<GoalQueue | null>(null);
@@ -143,6 +220,7 @@ export function ScoreBoard(props: Props) {
   const savedAny = useRef(false);
   const settled = useRef<(s: GoalSettled) => void>(() => {});
   const flushed = useRef<() => void>(() => {});
+  const resynced = useRef<() => void>(() => {});
   const getQueue = () => {
     if (queueRef.current) return queueRef.current;
     const q = new GoalQueue({
@@ -210,13 +288,14 @@ export function ScoreBoard(props: Props) {
     }
     if (savedAny.current) {
       savedAny.current = false;
-      refresh();
+      reread();
     }
   };
 
   useEffect(() => {
     settled.current = onSettled;
     flushed.current = onFlushed;
+    resynced.current = reread;
   });
 
   // 화면에 들어오면 남은 골을 불러와 보내고, 다시 연결되면 또 보낸다
@@ -233,13 +312,11 @@ export function ScoreBoard(props: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 다른 멤버의 기록("scored" 신호)이 오면 서버 값을 다시 받는다. 다시 연결되면 놓친 기록을 따라잡는다
+  // 다른 멤버의 기록("scored" 신호)이 오면 서버 값을 다시 읽는다. 다시 연결되면 놓친 기록을 따라잡는다
   const subscribedBefore = useRef(false);
   useEffect(() => {
-    // refresh와 같다(효과 의존성을 라우터 하나로 둔다)
-    const again = () => {
-      if (navigator.onLine) router.refresh();
-    };
+    // 최신 렌더의 reread를 부른다(효과는 토큰이 바뀔 때만 다시 구독한다)
+    const again = () => resynced.current();
     const unsubscribe = subscribeGame(createBrowserSupabase(), shareToken, {
       onScored: again,
       onSubscribed: () => {
@@ -248,7 +325,7 @@ export function ScoreBoard(props: Props) {
       },
     });
     return unsubscribe;
-  }, [shareToken, router]);
+  }, [shareToken]);
 
   // ───── 화면 값 ─────
   // 큐에 남은 골 중 이미 서버 골로 보이는 것(반영됐는데 응답을 잃은 작업)은 빼고 서버 골로만 센다.
@@ -312,12 +389,12 @@ export function ScoreBoard(props: Props) {
     }
     setBusy(false);
     if (res?.ok) {
-      refresh();
+      reread();
       return;
     }
     revert();
     toast(res ? reasonCopy(res.reason ?? "unknown", { fallback: SAVE_FAILED }) : OFFLINE);
-    if (res) refresh();
+    if (res) reread();
   };
 
   const toggleVoid = (g: GoalView) => {
