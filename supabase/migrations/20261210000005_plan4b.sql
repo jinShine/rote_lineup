@@ -805,3 +805,20 @@ $$;
 
 revoke execute on function public.import_draft(text, jsonb, uuid) from public, anon;
 grant execute on function public.import_draft(text, jsonb, uuid) to authenticated;
+
+-- ───────── 최종 리뷰 수정: 첫 게시율 분자에서 지워진 모임 제외 ─────────
+-- events에는 FK가 없어 모임을 지워도 game_published가 남는다. 분자를 지금 있는 모임으로 한정해 rate가 1을 넘지 않게 한다
+create or replace view public.metrics_first_publish_rate as
+select (select count(*) from public.teams) as teams_created,
+       (select count(distinct e.team_id) from public.events e
+         where e.name = 'game_published' and e.team_id is not null
+           and exists (select 1 from public.teams t where t.id = e.team_id)) as teams_published,
+       case when (select count(*) from public.teams) = 0 then null
+            else round(
+              (select count(distinct e.team_id) from public.events e
+                where e.name = 'game_published' and e.team_id is not null
+                  and exists (select 1 from public.teams t where t.id = e.team_id))::numeric
+              / (select count(*) from public.teams), 4)
+       end as rate;
+
+revoke all on public.metrics_first_publish_rate from public, anon, authenticated;

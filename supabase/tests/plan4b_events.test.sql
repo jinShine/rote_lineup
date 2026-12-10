@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(37);
+select plan(38);
 
 insert into auth.users (id, email) values
   ('eeeeeeee-0000-0000-0000-000000000001', 'e-owner@test.local'),
@@ -229,6 +229,12 @@ select is((select (v.eligible_teams - b.eligible_teams)::text || '/' || (v.reuse
 select pg_temp.seed_team('N', 3, 3, null, null);
 select is((select (v.eligible_teams - b.eligible_teams)::text || '/' || (v.reused_teams - b.reused_teams)::text from public.metrics_second_game_reuse v, base b), '2/1',
   'metrics_second_game_reuse team first published 3 days ago is not eligible');
+
+-- 모임이 지워져도(FK 없는 events에 기록은 남는다) 게시 모임 수가 만든 모임 수를 넘지 않는다
+create temp table rate_base as select teams_published from public.metrics_first_publish_rate;
+insert into public.events (name, team_id, game_id) values ('game_published', gen_random_uuid(), gen_random_uuid());
+select is((select v.teams_published - b.teams_published from public.metrics_first_publish_rate v, rate_base b), 0::bigint,
+  'metrics_first_publish_rate ignores events of deleted teams');
 
 select * from finish();
 rollback;
