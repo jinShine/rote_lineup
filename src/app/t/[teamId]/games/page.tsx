@@ -3,10 +3,11 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { Header } from "@/components/ui/Header";
 import { PageSkeleton } from "@/components/ui/PageSkeleton";
-import { GAME_LIST_SELECT, GameListCard, type GameListItem } from "@/components/game/GameListCard";
+import { GAME_LIST_SELECT, GameListCard, toScoredMatches, type GameListItem } from "@/components/game/GameListCard";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { getMembership } from "@/lib/auth";
 import { seoulStartOfToday } from "@/lib/game/datetime";
+import { topScorers } from "@/lib/game/score";
 
 type Params = Promise<{ teamId: string }>;
 
@@ -36,6 +37,11 @@ async function PastGames({ params }: { params: Params }) {
     .lt("starts_at", seoulStartOfToday())
     .order("starts_at", { ascending: false });
   const games: GameListItem[] = data ?? [];
+  // 최근 10경기(이미 최근 순)의 골로 득점 순위를 만든다
+  const scorers = topScorers(
+    games.slice(0, 10).flatMap((g) => toScoredMatches(g).flatMap((m) => m.goals)),
+    5,
+  );
 
   return (
     <>
@@ -46,11 +52,27 @@ async function PastGames({ params }: { params: Params }) {
             지난 경기가 없어요
           </p>
         ) : (
-          <div className="space-y-2.5">
-            {games.map((g) => (
-              <GameListCard key={g.id} teamId={teamId} game={g} />
-            ))}
-          </div>
+          <>
+            {scorers.length > 0 && (
+              <section aria-labelledby="recent-scorers" className="mb-4 rounded-[18px] border border-line bg-card p-4">
+                <h2 id="recent-scorers" className="mb-2 text-xs font-bold text-sub">
+                  최근 경기 득점 순위
+                </h2>
+                <ol className="space-y-1">
+                  {scorers.map((s, i) => (
+                    <li key={s.name} className="text-[15px] font-semibold">
+                      {i + 1}. {s.name} {s.goals}골
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+            <div className="space-y-2.5">
+              {games.map((g) => (
+                <GameListCard key={g.id} teamId={teamId} game={g} showResult />
+              ))}
+            </div>
+          </>
         )}
       </div>
     </>

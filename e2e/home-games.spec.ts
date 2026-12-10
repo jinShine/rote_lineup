@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { createGameAs, createTeamAs, drawGameAs, publishAs } from "./helpers/game";
+import { addGoalAs, createGameAs, createTeamAs, drawGameAs, publishAs } from "./helpers/game";
 import { seedAttendees, seedPlayers } from "./helpers/db";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -68,4 +68,50 @@ test("다가오는 경기가 없으면 빈 안내와 [＋ 라인업 짜기]를 �
   await expect(page.getByRole("region", { name: "지난 경기" }).getByText("지난 구장")).toBeVisible();
   // 지난 경기가 3개 이하면 [더 보기]가 없다
   await expect(page.getByRole("link", { name: "지난 경기 더 보기 →" })).toHaveCount(0);
+});
+
+test("오늘 게시된 경기에 골 → 홈 칩 '경기 중', 누르면 득점 화면", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "경기 중 FC");
+  const gameId = await createGameAs("owner", teamId, { startsAt: at(0), venue: "오늘 구장" });
+  await seedPlayers(teamId, ["가", "나"]);
+  await seedAttendees(gameId, teamId, ["가", "나"]);
+  await drawGameAs("owner", gameId);
+  await publishAs("owner", gameId);
+  await addGoalAs("owner", gameId, { order: 0, side: "A", scorer: null });
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}`);
+  const card = page.getByRole("region", { name: "다가오는 경기" }).getByRole("link", { name: /오늘 구장/ });
+  await expect(card).toContainText("경기 중");
+  await expect(card).toHaveAttribute("href", `/t/${teamId}/g/${gameId}/score`);
+  await card.click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/score`);
+});
+
+test("지난 경기 결과: 칩 '결과 있음'·결과 화면, /games 한 줄 요약·기록 없음·득점 순위", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "결과 목록 FC");
+  const played = await createGameAs("owner", teamId, { startsAt: at(-3), venue: "기록 구장" });
+  await createGameAs("owner", teamId, { startsAt: at(-10), venue: "빈 구장" });
+  await seedPlayers(teamId, ["가", "나"]);
+  await seedAttendees(played, teamId, ["가", "나"]);
+  await drawGameAs("owner", played);
+  // 추첨이 무작위라 "가"가 A·B 어느 팀인지 모른다. 팀이 맞는 쪽으로 기록한다
+  await addGoalAs("owner", played, { order: 0, side: "A", scorer: "가" }).catch(() =>
+    addGoalAs("owner", played, { order: 0, side: "B", scorer: "가" }),
+  );
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}`);
+  const card = page.getByRole("region", { name: "지난 경기" }).getByRole("link", { name: /기록 구장/ });
+  await expect(card).toContainText("결과 있음");
+  await expect(card).toHaveAttribute("href", `/t/${teamId}/g/${played}/result`);
+  await card.click();
+  await page.waitForURL(`**/t/${teamId}/g/${played}/result`);
+
+  await page.goto(`/t/${teamId}/games`);
+  const all = page.getByRole("main").getByRole("link", { name: /구장/ });
+  await expect(all.nth(0)).toContainText(/[AB]팀 1위 · 1승/);
+  await expect(all.nth(1)).toContainText("기록 없음");
+  const ranking = page.getByRole("region", { name: "최근 경기 득점 순위" });
+  await expect(ranking).toContainText("1. 가 1골");
 });
