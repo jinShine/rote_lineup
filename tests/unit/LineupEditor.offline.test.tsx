@@ -293,6 +293,27 @@ describe("LineupEditor 오프라인 저장 큐(§9.10)", () => {
     expect(screen.queryByRole("button", { name: "다시 적용" })).toBeNull();
   });
 
+  it("끊긴 동안 stale 응답이 와도 router.refresh를 부르지 않고, online 이벤트에서 한 번 부른다", async () => {
+    // 끊긴 채 router.refresh가 돌면 Next가 브라우저 이동으로 넘어가 오프라인 오류 화면이 뜬다
+    let respond!: () => void;
+    saveSlots.mockImplementationOnce(
+      () => new Promise((r) => (respond = () => r({ ok: false, reason: "stale", editor: "박서진", version: 1 }))),
+    );
+    const { user } = setup();
+    await setPos(user, "김민수", "GK");
+    // 보낸 저장의 응답이 오기 전에 연결이 끊겼다
+    online = false;
+    await act(async () => respond());
+    expect(await screen.findByText("방금 박서진님이 바꿨어요")).toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+
+    await goOnline();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    // 미뤄 둔 새로고침은 한 번만 쓴다. 다음 online은 원래의 재연결 맞추기(§9.10) 한 번만 더한다
+    await goOnline();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
   it("'재시도 · 실패 n건'의 n은 실패한 작업 수다(뒤에서 기다리는 작업은 세지 않는다)", async () => {
     saveSlots.mockRejectedValue(new TypeError("Failed to fetch"));
     const { user } = setup({ ...props(), matches: [{ id: "m0", home: "A", away: "B" }] });

@@ -286,10 +286,22 @@ export function LineupEditor(props: Props) {
   };
   const bumpRev = (rev: number) => setDraftRev((r) => Math.max(r, rev));
 
+  // 서버 값을 다시 받는다. 끊긴 채 router.refresh가 돌면 Next가 브라우저 이동으로 넘어가 오프라인 오류 화면이 뜨므로
+  // 연결돼 있을 때만 바로 받고, 아니면 미뤄 두었다가 다시 연결될 때 한 번 받는다(ScoreBoard와 같은 판단)
+  const pendingRefresh = useRef(false);
+  const refreshWhenOnline = () => {
+    if (!navigator.onLine) {
+      pendingRefresh.current = true;
+      return;
+    }
+    pendingRefresh.current = false;
+    router.refresh();
+  };
+
   // 다른 멤버가 먼저 바꿨다(stale): 서버 값을 다시 받고 "방금 OO님이 바꿨어요" + [다시 적용].
   // [다시 적용]은 같은 변경을 새 version으로 한 번만 다시 보낸다(그것도 실패하면 보통 실패 문구)
   const conflict = (res: Stale, reapply: () => void) => {
-    router.refresh();
+    refreshWhenOnline();
     toast(staleCopy(res.editor), { action: { label: REAPPLY, onClick: reapply } });
   };
   // 토스트의 [다시 적용]은 나중에 눌리므로 그때의 최신 핸들러를 부른다(옛 렌더의 쿼터 목록을 쓰지 않도록)
@@ -391,7 +403,7 @@ export function LineupEditor(props: Props) {
     } else if (r.message) {
       toast(r.message);
     }
-    if (refresh) router.refresh();
+    if (refresh) refreshWhenOnline();
   };
 
   // [다시 적용]으로 저장을 다시 보낸다. 그사이 서버 값이 바뀌었으므로(다시 추첨·제외 등) 지금 화면에서
@@ -424,6 +436,8 @@ export function LineupEditor(props: Props) {
     const onOnline = () => {
       needsResync.current = true;
       void q.flush();
+      // 빈 큐면 위 flush가 바로 다시 맞추며(새로고침) 미뤄 둔 것도 함께 처리한다. 아직 남았으면 여기서 받는다
+      if (pendingRefresh.current) refreshWhenOnline();
     };
     window.addEventListener("online", onOnline);
     return () => window.removeEventListener("online", onOnline);
@@ -491,7 +505,7 @@ export function LineupEditor(props: Props) {
       conflict(res, () => void latest.current?.copyTo(matchId, true));
     } else {
       toast(res.reason === "nothing_to_copy" ? reasonCopy("nothing_to_copy") : res.reason === "stale" ? SAVE_RELOADED : SAVE_FAILED);
-      if (res.reason === "stale") router.refresh();
+      if (res.reason === "stale") refreshWhenOnline();
     }
     setBusy(false);
   };
@@ -530,7 +544,7 @@ export function LineupEditor(props: Props) {
       conflict(res, () => void latest.current?.onAdd(true));
     } else {
       toast(res.reason === "too_many_matches" ? reasonCopy("too_many_matches", { unit }) : res.reason === "stale" ? SAVE_RELOADED : SAVE_FAILED);
-      if (res.reason === "stale") router.refresh();
+      if (res.reason === "stale") refreshWhenOnline();
     }
     setBusy(false);
   };
@@ -567,7 +581,7 @@ export function LineupEditor(props: Props) {
     } else {
       toast(res.reason === "last_match" ? LAST_MATCH : DELETE_FAILED);
       // 다른 사람이 먼저 지웠거나 쿼터가 바뀌었다. 서버 값을 다시 받는다
-      router.refresh();
+      refreshWhenOnline();
     }
     setDeleteOpen(false);
     setBusy(false);
@@ -605,11 +619,11 @@ export function LineupEditor(props: Props) {
       // 다른 사람이 쿼터를 더하거나 지웠다. 시트를 닫고 서버 값을 다시 받는다
       setOrderOpen(false);
       toast(reasonCopy("invalid_order", { unit }));
-      router.refresh();
+      refreshWhenOnline();
     } else if (replay) {
       // [다시 적용]은 시트 밖에서 보내므로 실패 문구를 토스트로 보인다
       toast(reasonCopy(res.reason, { unit, fallback: SAVE_FAILED }));
-      router.refresh();
+      refreshWhenOnline();
     } else {
       message = reasonCopy(res.reason, { unit, fallback: SAVE_FAILED });
     }
@@ -642,7 +656,7 @@ export function LineupEditor(props: Props) {
       conflict(res, () => void latest.current?.exclude(id, name, fills, true));
     } else {
       toast(reasonCopy(res.reason, { fallback: SAVE_FAILED }));
-      if (res.reason === "stale" || EXCLUDE_STALE.has(res.reason)) router.refresh();
+      if (res.reason === "stale" || EXCLUDE_STALE.has(res.reason)) refreshWhenOnline();
     }
     setExcludeFor(null);
     setBusy(false);
