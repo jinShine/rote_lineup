@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(47);
+select plan(49);
 
 insert into auth.users (id, email) values
   ('cdcdcdcd-0000-0000-0000-000000000001', 's-owner@test.local'),
@@ -330,6 +330,18 @@ select throws_ok(
   $$ select public.mark_draw(current_setting('t.u0')::uuid, true) $$,
   'P0001', 'not_member', 'mark_draw: 다른 모임 사람 → not_member'
 );
+set local request.jwt.claims = '{"role":"authenticated"}';
+select throws_ok(
+  $$ select public.mark_draw(current_setting('t.u0')::uuid, true) $$,
+  'P0001', 'not_authenticated', 'mark_draw: 로그인 없이 → not_authenticated'
+);
+set local role anon;
+set local request.jwt.claims = '{"role":"anon"}';
+select throws_ok(
+  $$ select public.mark_draw('00000000-0000-0000-0000-00000000dead', true) $$,
+  '42501', null, 'mark_draw: anon은 실행하지 못한다'
+);
+set local role authenticated;
 
 -- ───────── RLS ─────────
 set local request.jwt.claims = '{"sub":"cdcdcdcd-0000-0000-0000-000000000002","role":"authenticated"}';
