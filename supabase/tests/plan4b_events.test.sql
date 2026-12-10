@@ -119,25 +119,29 @@ select is(
       and team_id = current_setting('t.team')::uuid and user_id is null),
   1, 'log_share_view as anon logs with null user'
 );
+-- 전체 개수는 e2e 잔여분이 섞이므로 여기까지의 개수를 기준으로 증가분만 본다
+select set_config('t.sv', (select count(*) from public.events where name = 'share_link_viewed')::text, true);
 set local role anon;
 select public.log_share_view('no-such-token');
 reset role;
-select is((select count(*)::int from public.events where name = 'share_link_viewed'), 1, 'log_share_view unknown token logs nothing');
+select is((select count(*)::int from public.events where name = 'share_link_viewed') - current_setting('t.sv')::int, 0, 'log_share_view unknown token logs nothing');
 select public.log_share_view(current_setting('t.tok3'));
-select is((select count(*)::int from public.events where name = 'share_link_viewed'), 1, 'log_share_view unpublished game logs nothing');
+select is((select count(*)::int from public.events where name = 'share_link_viewed') - current_setting('t.sv')::int, 0, 'log_share_view unpublished game logs nothing');
 update public.games set share_closed = true where id = current_setting('t.g')::uuid;
 set local role anon;
 select public.log_share_view(current_setting('t.tok'));
 reset role;
-select is((select count(*)::int from public.events where name = 'share_link_viewed'), 1, 'log_share_view closed link logs nothing');
+select is((select count(*)::int from public.events where name = 'share_link_viewed') - current_setting('t.sv')::int, 0, 'log_share_view closed link logs nothing');
 update public.games set share_closed = false where id = current_setting('t.g')::uuid;
 
 -- ───────── log_draft_opened ─────────
+-- 이전 실행(e2e)이 남긴 draft_opened가 있을 수 있어 호출 전 개수를 기준으로 삼는다
+select set_config('t.base', (select count(*) from public.events where name = 'draft_opened' and team_id is null and game_id is null and user_id is null)::text, true);
 set local role anon;
 select public.log_draft_opened();
 reset role;
 select is(
-  (select count(*)::int from public.events where name = 'draft_opened' and team_id is null and game_id is null and user_id is null),
+  (select count(*)::int from public.events where name = 'draft_opened' and team_id is null and game_id is null and user_id is null) - current_setting('t.base')::int,
   1, 'log_draft_opened as anon logs draft_opened with null team and user'
 );
 

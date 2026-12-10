@@ -39,6 +39,18 @@ describe("logShareView", () => {
     expect(rpc).toHaveBeenCalledTimes(2);
   });
 
+  it("concurrent calls send once", async () => {
+    await Promise.all([logShareView("tok", "2026-12-10"), logShareView("tok", "2026-12-10")]);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not store the day when rpc returns an error", async () => {
+    rpc.mockResolvedValueOnce({ error: { message: "fail" } });
+    await logShareView("tok", "2026-12-10");
+    await logShareView("tok", "2026-12-10");
+    expect(rpc).toHaveBeenCalledTimes(2);
+  });
+
   it("resolves when rpc rejects", async () => {
     rpc.mockRejectedValue(new Error("network"));
     await expect(logShareView("tok", "2026-12-10")).resolves.toBeUndefined();

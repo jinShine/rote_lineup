@@ -7,6 +7,7 @@ import { SharedLineup, type LineupNews, type ScoreNews } from "@/components/shar
 import { changedKeys, parseSharedGoals, type SharedGoals } from "@/lib/game/sharedGoals";
 import { sharedFromRpc, type SharedResult } from "@/lib/game/snapshot";
 import { snapshotDiff } from "@/lib/game/snapshot-diff";
+import { logShareView } from "@/lib/metrics";
 import { subscribeGame } from "@/lib/realtime";
 import { createBrowserSupabase } from "@/lib/supabase/browser";
 
@@ -219,6 +220,11 @@ export function SharedGameView({
   goals?: SharedGoals;
 }) {
   const { shared, news, dismiss, goals, scoreNews } = useLiveShared(token, initial, initialGoals);
+  // 게시된 링크를 열었을 때만 열람을 기록한다(같은 기기·날짜 중복은 logShareView가 거른다). 렌더를 기다리지 않는다
+  const published = shared.kind === "ok";
+  useEffect(() => {
+    if (published) void logShareView(token);
+  }, [published, token]);
   if (shared.kind === "ok") {
     return (
       <SharedLineup

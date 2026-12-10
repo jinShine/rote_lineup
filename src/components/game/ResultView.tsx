@@ -7,6 +7,7 @@ import { Header } from "@/components/ui/Header";
 import { TeamBadge } from "@/components/ui/TeamBadge";
 import { useToast } from "@/components/ui/Toast";
 import { copyText } from "@/components/share/LinkShareSheet";
+import { logResultShared } from "@/lib/metrics";
 import type { PeriodMode } from "@/lib/game/formats";
 import { periodLabel } from "@/lib/game/periods";
 import { matchScore, scoreLine, standings, summaryText, topScorers, type ScoredMatch } from "@/lib/game/score";
@@ -43,14 +44,18 @@ export function ResultView({ teamId, gameId, teamName, startsAt, periodMode, tea
   const text = summaryText({ teamName, startsAt, periodMode, teams, matches, shareUrl });
 
   const copy = async () => {
-    toast((await copyText(text, null)) ? "요약을 복사했어요" : "복사하지 못했어요. 글자를 길게 눌러 복사해 주세요");
+    const ok = await copyText(text, null);
+    toast(ok ? "요약을 복사했어요" : "복사하지 못했어요. 글자를 길게 눌러 복사해 주세요");
+    if (ok) void logResultShared(gameId);
   };
   const share = async () => {
     try {
       await navigator.share({ text });
     } catch {
-      // 사용자가 공유를 취소한 경우도 여기로 온다. 아무것도 하지 않는다
+      // 사용자가 공유를 취소한 경우도 여기로 온다. 기록하지 않는다
+      return;
     }
+    void logResultShared(gameId);
   };
 
   return (

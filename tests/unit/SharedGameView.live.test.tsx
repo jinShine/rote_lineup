@@ -38,6 +38,9 @@ vi.mock("@/lib/supabase/browser", () => ({
   }),
 }));
 
+// 열람 기록은 이 파일의 관심사가 아니다(rpc 호출 수를 세므로 끈다)
+vi.mock("@/lib/metrics", () => ({ logShareView: () => Promise.resolve() }));
+
 import { SharedGameView } from "@/components/share/SharedGameView";
 
 const game: SharedSnapshot["game"] = {

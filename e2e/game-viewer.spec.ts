@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createGameAs, createTeamAs, drawGameAs, publishAs } from "./helpers/game";
 import { loginAs } from "./helpers/login";
-import { readInviteToken, readPlacements, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
+import { readEvents, readInviteToken, readPlacements, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
 
 // 12명 → 5대5 두 팀, 팀마다 6명(쿼터마다 1명 벤치)
 const NAMES = ["김민수", "이준호", "박서진", "최유리", "정하늘", "강도윤", "윤서아", "임지후", "한예린", "오시우", "서하준", "신유나"];
@@ -190,4 +190,28 @@ test("보기 링크를 연 채 멤버가 골 기록 → 새로고침 없이 칩 
   await expect(bar).toContainText("✓ 최신 라인업이 게시됐어요");
   await expect(bar).not.toContainText("게시 안 된 변경");
   await anon.close();
+});
+
+test("보기 링크를 같은 날 두 번 열면 share_link_viewed는 한 건, 다른 기기(새 컨텍스트)는 한 건 더", async ({ browser }) => {
+  const { gameId } = await setupPublished("열람 기록 FC");
+  const token = await readShareToken(gameId);
+  const viewed = async () => (await readEvents(gameId)).filter((n) => n === "share_link_viewed").length;
+
+  const device1 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await device1.newPage();
+  await page.goto(`${baseUrl()}/s/${token}`);
+  await expect(page.getByRole("navigation", { name: "쿼터 목록" })).toBeVisible();
+  await expect.poll(viewed).toBe(1);
+  // 같은 기기에서 다시 열어도 늘지 않는다
+  await page.goto(`${baseUrl()}/s/${token}`);
+  await expect(page.getByRole("navigation", { name: "쿼터 목록" })).toBeVisible();
+  await page.waitForTimeout(1000);
+  expect(await viewed()).toBe(1);
+
+  const device2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const other = await device2.newPage();
+  await other.goto(`${baseUrl()}/s/${token}`);
+  await expect.poll(viewed).toBe(2);
+  await device1.close();
+  await device2.close();
 });

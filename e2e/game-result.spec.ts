@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
 import { addGoalAs, createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { readDraw, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
+import { readDraw, readEvents, readShareToken, seedAttendees, seedPlayers, setShareClosed } from "./helpers/db";
 
 // 결과 화면(설계 §5.3): 5대5 두 팀, 1Q는 서동현 2골 + 상대 1골, 2Q는 기록 없음
 const NAMES = ["서동현", "이준호", "박서진", "최유리", "정하늘", "강도윤", "윤서아", "임지후", "한예린", "오시우"];
@@ -54,4 +54,14 @@ test("결과 화면: 점수·기록 없음·요약 복사·링크 닫으면 자�
   await page.getByRole("link", { name: /다음 경기 만들기/ }).click();
   await page.waitForURL(`**/t/${teamId}/games/new?from=${gameId}`);
   await setShareClosed(gameId, false);
+});
+
+test("[텍스트 복사] 뒤 result_shared 한 건", async ({ page }) => {
+  const { gameId, href } = await setupResult("결과 기록 FC");
+  await loginAs(page, "owner");
+  await page.goto(href);
+  expect(await readEvents(gameId)).not.toContain("result_shared");
+  await page.getByRole("button", { name: "텍스트 복사" }).click();
+  await expect(page.getByText("요약을 복사했어요")).toBeVisible();
+  await expect.poll(async () => (await readEvents(gameId)).filter((n) => n === "result_shared").length).toBe(1);
 });
