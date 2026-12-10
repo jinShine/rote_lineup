@@ -27,6 +27,9 @@ const COPY: Record<string, string | ((ctx: Ctx) => string | undefined)> = {
   invalid_fill: "배치가 바뀌었어요. 다시 골라주세요",
   already_excluded: "이미 제외된 선수예요",
   last_attendee: "마지막 남은 참석자는 제외할 수 없어요",
+  invalid_side: "팀이 바뀌었어요. 새로고침 후 다시 기록해주세요",
+  invalid_scorer: "선수 명단이 바뀌었어요. 다시 골라주세요",
+  has_goals: "득점 기록이 있어 무승부로 표시할 수 없어요",
 };
 
 export const REASON_CODES = Object.keys(COPY);

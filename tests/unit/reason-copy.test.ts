@@ -54,6 +54,14 @@ describe("reasonCopy", () => {
   });
 });
 
+describe("score reason codes", () => {
+  it("uses the agreed copy", () => {
+    expect(reasonCopy("invalid_side")).toBe("팀이 바뀌었어요. 새로고침 후 다시 기록해주세요");
+    expect(reasonCopy("invalid_scorer")).toBe("선수 명단이 바뀌었어요. 다시 골라주세요");
+    expect(reasonCopy("has_goals")).toBe("득점 기록이 있어 무승부로 표시할 수 없어요");
+  });
+});
+
 describe("isDrawn", () => {
   it("ignores excluded attendees that still carry a side", () => {
     expect(isDrawn([{ side_id: "s", excluded_at: "2026-01-01" }])).toBe(false);
