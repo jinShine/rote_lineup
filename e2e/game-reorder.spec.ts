@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { readPlacements, seedAttendees, seedPlayers, updatePlacement } from "./helpers/db";
+import { addGoalAs, createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
+import { readGoals, readPlacements, seedAttendees, seedPlayers, updatePlacement } from "./helpers/db";
 
 // 15명 → 5대5 세 팀(A·B·C), 쿼터 3개: 1Q A·B, 2Q B·C, 3Q A·C
 const NAMES = [
@@ -74,4 +74,38 @@ test("대진 순서: 1Q와 3Q를 바꾸면 새로고침해도 칩 순서와 각 
   await chips(page).nth(2).click();
   await expect(page.getByTestId("pitch").getByRole("button", { name: new RegExp(`^${marked.name},`) })).toHaveCount(0);
   await expect(page.getByRole("group", { name: "벤치" })).toHaveCount(0);
+});
+
+test("기록 있는 1Q를 옮기면 확인 시트 → [옮기기] → 골이 대진과 함께 이동", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "기록 순서 FC");
+  await seedPlayers(teamId, NAMES);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 3, format: 5, periods: 3 });
+  await seedAttendees(gameId, teamId, NAMES);
+  await drawGameAs("owner", gameId);
+  // 1Q(A vs B)에 골 2개
+  await addGoalAs("owner", gameId, { order: 0, side: "A", scorer: null });
+  await addGoalAs("owner", gameId, { order: 0, side: "B", scorer: null });
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  await expect(page.getByRole("heading", { name: "라인업" })).toBeVisible();
+
+  await page.getByRole("button", { name: "대진 순서 바꾸기" }).click();
+  const sheet = page.getByRole("dialog", { name: "대진 순서 바꾸기" });
+  await sheet.getByRole("button", { name: "1Q 아래로" }).click();
+  await sheet.getByRole("button", { name: "저장" }).click();
+
+  // 저장 전에 확인: [취소]하면 바꾼 순서 그대로 순서 편집으로 돌아온다
+  const confirm = page.getByRole("dialog", { name: "기록이 있는 경기예요" });
+  await expect(confirm.getByText("득점 기록도 대진과 함께 옮겨져요. 옮길까요?")).toBeVisible();
+  await confirm.getByRole("button", { name: "취소" }).click();
+  await expect(sheet.getByRole("listitem").nth(1)).toContainText("원래 1Q");
+  expect((await readGoals(gameId)).map((g) => g.order)).toEqual([0, 0]);
+
+  await sheet.getByRole("button", { name: "저장" }).click();
+  await confirm.getByRole("button", { name: "옮기기" }).click();
+  await expect(page.getByText("대진 순서를 바꿨어요")).toBeVisible();
+  expect(await chipTeams(page)).toEqual(["BC", "AB", "AC"]);
+  // 골은 쿼터(대진)와 함께 2Q로
+  await expect.poll(async () => (await readGoals(gameId)).map((g) => `${g.order}${g.side}`)).toEqual(["1A", "1B"]);
 });

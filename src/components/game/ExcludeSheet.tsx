@@ -16,10 +16,10 @@ type Props = {
 };
 
 // 추첨 뒤 제외 확인(스펙 §9.2). 제외자가 뛰기로 한 쿼터마다 빈자리를 채울 같은 팀 벤치 선수를 고른다.
-// 기본은 첫 번째 벤치 선수, 벤치가 없으면 "비워두기"만. 선택은 색과 함께 ✓ 글자로 보인다
+// 기본은 첫 번째 벤치 선수, 벤치가 없거나 득점 기록이 있는 쿼터면 "비워두기". 선택은 색과 함께 ✓ 글자로 보인다
 export function ExcludeSheet({ name, rows, unit = "쿼터", busy, onClose, onSubmit }: Props) {
   const [picked, setPicked] = useState<Record<string, string | null>>(() =>
-    Object.fromEntries(rows.map((r) => [r.matchId, r.candidates[0]?.id ?? null])),
+    Object.fromEntries(rows.map((r) => [r.matchId, r.recorded ? null : (r.candidates[0]?.id ?? null)])),
   );
 
   const submit = () => onSubmit(rows.map((r) => ({ matchId: r.matchId, attendeeId: picked[r.matchId] ?? null })));
@@ -35,7 +35,10 @@ export function ExcludeSheet({ name, rows, unit = "쿼터", busy, onClose, onSub
               const options = [...r.candidates, { id: null, name: "비워두기" }];
               return (
                 <li key={r.matchId} className="rounded-[14px] border border-line bg-bg/40 p-3">
-                  <p className="mb-2 text-sm font-extrabold">{title}</p>
+                  <p className="mb-2 text-sm font-extrabold">
+                    {title}
+                    {r.recorded && <span className="font-bold text-sub"> · 기록 있음</span>}
+                  </p>
                   <div role="radiogroup" aria-label={title} className="grid grid-cols-3 gap-2">
                     {options.map((o) => {
                       const on = (picked[r.matchId] ?? null) === o.id;

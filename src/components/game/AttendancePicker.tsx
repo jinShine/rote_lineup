@@ -57,6 +57,8 @@ type Props = {
   drawn: boolean;
   // 추첨 되돌리기 확인 문구에 쓰는 쿼터 수
   quarterCount?: number;
+  // 이 경기의 유효 골 수(추첨을 되돌리면 지워진다는 경고에 쓴다)
+  goalCount?: number;
   // 게스트 이름 중복 검사용 팀원 이름(보관 포함). 생략하면 players 이름
   playerNames?: string[];
   // 서버 리비전(games.draft_rev). 바뀌면 참석자 목록을 서버 값으로 다시 맞춘다
@@ -100,6 +102,7 @@ export function AttendancePicker({
   excluded = [],
   drawn,
   quarterCount = 0,
+  goalCount = 0,
   playerNames,
   serverRev,
   suggested,
@@ -638,6 +641,7 @@ export function AttendancePicker({
       <RedrawConfirmSheet
         open={undoOpen}
         quarterCount={quarterCount}
+        goalCount={goalCount}
         title="추첨을 되돌릴까요?"
         confirmLabel="추첨 되돌리기"
         busy={undoing}

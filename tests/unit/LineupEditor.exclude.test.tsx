@@ -50,12 +50,14 @@ const base: P = {
   settingsHref: "/settings",
   shareHref: "/share",
   scoreHref: "/score",
+  recorded: [],
+  goalCounts: {},
 };
 
-function setup() {
+function setup(props: Partial<P> = {}) {
   render(
     <ToastProvider>
-      <LineupEditor {...base} />
+      <LineupEditor {...base} {...props} />
     </ToastProvider>,
   );
   return userEvent.setup();
@@ -114,5 +116,24 @@ describe("LineupEditor 추첨 뒤 제외", () => {
     await screen.findByText("배치가 바뀌었어요. 다시 골라주세요");
     await waitFor(() => expect(refresh).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "김민수, A팀, GK" })).toBeInTheDocument();
+  });
+
+  it("exclude toast appends 득점 기록은 그대로예요 when recorded", async () => {
+    excludeAttendee.mockResolvedValue({ ok: true, data: { draftRev: 4, gameVersion: 1, bumped: [] } });
+    // 1Q에 기록이 있다: 1Q 행은 "기록 있음"이고 기본이 비워두기
+    const user = setup({ recorded: ["m0"], goalCounts: { m0: 2 } });
+    await user.click(screen.getByRole("button", { name: "김민수, A팀, GK" }));
+    await user.click(screen.getByRole("button", { name: /이번 경기에서 제외/ }));
+    const sheet = screen.getByRole("dialog", { name: "김민수님을 이번 경기에서 제외할까요?" });
+    expect(within(sheet).getByText(/기록 있음/)).toBeInTheDocument();
+    const q1 = within(sheet).getByRole("radiogroup", { name: "1Q · GK" });
+    expect(within(q1).getByRole("radio", { name: /비워두기/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(q1).getByRole("radio", { name: /이준호/ })).toHaveAttribute("aria-checked", "false");
+    await user.click(within(sheet).getByRole("button", { name: "제외하기" }));
+    expect(excludeAttendee).toHaveBeenCalledWith("a1", [
+      { matchId: "m0", attendeeId: null },
+      { matchId: "m1", attendeeId: null },
+    ], 0);
+    await screen.findByText("김민수님을 제외했어요 · 득점 기록은 그대로예요");
   });
 });

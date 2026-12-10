@@ -50,6 +50,8 @@ const base: P = {
   settingsHref: "/settings",
   shareHref: "/share",
   scoreHref: "/score",
+  recorded: [],
+  goalCounts: {},
 };
 
 function setup(props: Partial<P> = {}) {

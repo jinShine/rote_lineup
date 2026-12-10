@@ -53,6 +53,10 @@ type Props = {
   shareHref: string;
   // 쿼터 작업 줄 아래 [득점 기록 →]
   scoreHref: string;
+  // 득점 기록(유효 골 또는 무승부 표시)이 있는 쿼터 id. 상태로 복사하지 않아 서버 렌더마다 최신이다
+  recorded: string[];
+  // 쿼터별 유효 골 수(골이 없는 쿼터는 빠진다)
+  goalCounts: Record<string, number>;
 };
 
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
@@ -127,7 +131,7 @@ const useOnline = () =>
   );
 
 export function LineupEditor(props: Props) {
-  const { gameId, sport, periodMode, format, minutes, backHref, settingsHref, shareHref, scoreHref } = props;
+  const { gameId, sport, periodMode, format, minutes, backHref, settingsHref, shareHref, scoreHref, recorded, goalCounts } = props;
   const toast = useToast();
   const router = useRouter();
 
@@ -632,7 +636,8 @@ export function LineupEditor(props: Props) {
       setSlots((prev) => applyExclusion(prev, id, fills));
       setAttendees((prev) => prev.filter((a) => a.id !== id));
       bumpRev(res.data.draftRev);
-      toast(`${name}님을 제외했어요`);
+      // 제외해도 골은 지우지 않는다(득점자 이름은 기록 그대로)
+      toast(recorded.length > 0 ? `${name}님을 제외했어요 · 득점 기록은 그대로예요` : `${name}님을 제외했어요`);
     } else if (isStale(res) && !replay) {
       conflict(res, () => void latest.current?.exclude(id, name, fills, true));
     } else {
@@ -810,7 +815,12 @@ export function LineupEditor(props: Props) {
         onClose={() => setDeleteOpen(false)}
         title={match ? `${withObject(period(cur))} 삭제할까요?` : ""}
       >
-        <p className="mb-4 break-keep text-[14px] text-sub">이 {unit} 배치도 함께 지워져요</p>
+        <div className="mb-4 break-keep text-[14px]">
+          <p className="text-sub">이 {unit} 배치도 함께 지워져요</p>
+          {match && (goalCounts[match.id] ?? 0) > 0 && (
+            <p className="mt-1 font-bold">기록된 득점 {goalCounts[match.id]}개도 함께 지워져요</p>
+          )}
+        </div>
         <div className="flex gap-2">
           <Button variant="secondary" className="w-2/5! shrink-0" onClick={() => setDeleteOpen(false)}>
             취소
@@ -827,6 +837,7 @@ export function LineupEditor(props: Props) {
           periodMode={periodMode}
           teams={teams}
           busy={busy}
+          recorded={recorded}
           onClose={() => setOrderOpen(false)}
           onSubmit={onReorder}
         />
@@ -851,7 +862,7 @@ export function LineupEditor(props: Props) {
         <ExcludeSheet
           key={excludeInfo.id}
           name={excludeInfo.name}
-          rows={excludeRows(excludeInfo.id, attendees, matches, slots, (i) => period(i))}
+          rows={excludeRows(excludeInfo.id, attendees, matches, slots, (i) => period(i), new Set(recorded))}
           unit={unit}
           busy={busy || save === "saving"}
           onClose={() => setExcludeFor(null)}

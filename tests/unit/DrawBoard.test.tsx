@@ -148,6 +148,20 @@ describe("DrawBoard 확정된 추첨", () => {
     expect(namesIn("B")).toEqual(["최유리", "정하늘", "강도윤"]);
   });
 
+  it("redraw sheet warns 기록된 득점 3개가 지워져요", async () => {
+    const user = setup({ committed: true, goalCount: 3 });
+    await user.click(screen.getByRole("button", { name: "↻ 다시 추첨" }));
+    const sheet = screen.getByRole("dialog");
+    expect(within(sheet).getByText(/모든 쿼터\(6개\)의 배치가 처음으로 돌아가요/)).toBeInTheDocument();
+    expect(within(sheet).getByText("기록된 득점 3개가 지워져요")).toBeInTheDocument();
+  });
+
+  it("골이 없으면 득점 경고가 없다", async () => {
+    const user = setup({ committed: true });
+    await user.click(screen.getByRole("button", { name: "↻ 다시 추첨" }));
+    expect(within(screen.getByRole("dialog")).queryByText(/기록된 득점/)).toBeNull();
+  });
+
   it("[다시 추첨]을 확인하면 새로 추첨한다", async () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
     const user = setup({ committed: true });

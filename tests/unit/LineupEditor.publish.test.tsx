@@ -42,6 +42,8 @@ const base: P = {
   settingsHref: "/settings",
   shareHref: "/share",
   scoreHref: "/score",
+  recorded: [],
+  goalCounts: {},
 };
 
 const renderEditor = (p: Partial<P> = {}) =>

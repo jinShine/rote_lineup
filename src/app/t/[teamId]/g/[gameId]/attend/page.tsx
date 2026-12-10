@@ -44,7 +44,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
     .maybeSingle();
   if (!game) redirect(`/t/${teamId}`);
 
-  const [{ data: playerRows }, { data: attendeeRows }, { data: prev }, { count: quarterCount }] = await Promise.all([
+  const [{ data: playerRows }, { data: attendeeRows }, { data: prev }, { count: quarterCount }, { count: goalCount }] = await Promise.all([
     // 보관된 선수도 읽는다: 이름 중복 검사와 이미 참석 중인 보관 선수 표시에 쓴다
     supabase
       .from("players")
@@ -68,6 +68,8 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
       .maybeSingle(),
     // 추첨 되돌리기 확인 문구("모든 쿼터(N개)")에 쓴다
     supabase.from("matches").select("id", { count: "exact", head: true }).eq("game_id", gameId),
+    // 추첨을 되돌리면 지워지는 유효 골 수(확인 시트 경고)
+    supabase.from("goals").select("id", { count: "exact", head: true }).eq("game_id", gameId).is("voided_at", null),
   ]);
 
   // "지난 경기 참석"은 이름이 아니라 player_id로 판단한다(스펙 §9.12)
@@ -149,6 +151,7 @@ async function Attend({ params, searchParams }: { params: Params; searchParams: 
         excluded={drawn ? excluded : []}
         drawn={drawn}
         quarterCount={quarterCount ?? 0}
+        goalCount={goalCount ?? 0}
         playerNames={playerNames}
         serverRev={game.draft_rev}
         suggested={suggested}

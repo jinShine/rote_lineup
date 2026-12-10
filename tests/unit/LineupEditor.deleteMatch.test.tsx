@@ -50,6 +50,8 @@ const base: P = {
   settingsHref: "/settings",
   shareHref: "/share",
   scoreHref: "/score",
+  recorded: [],
+  goalCounts: {},
 };
 
 function setup(props: Partial<P> = {}) {
@@ -85,6 +87,19 @@ describe("LineupEditor 쿼터 삭제", () => {
     // 누르면 바로 확인 시트
     await user.click(del);
     expect(screen.getByRole("dialog", { name: "2Q를 삭제할까요?" })).toBeInTheDocument();
+  });
+
+  it("그 쿼터에 유효 골이 있으면 '기록된 득점 {n}개도 함께 지워져요'", async () => {
+    const user = setup({ recorded: ["m1"], goalCounts: { m1: 2 } });
+    // 1Q(처음 골라진 쿼터)는 골이 없다
+    await user.click(screen.getByRole("button", { name: "1Q 삭제" }));
+    expect(within(screen.getByRole("dialog")).queryByText(/기록된 득점/)).toBeNull();
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "취소" }));
+    await user.click(screen.getByRole("button", { name: /^2Q/ }));
+    await user.click(screen.getByRole("button", { name: "2Q 삭제" }));
+    const confirm = screen.getByRole("dialog", { name: "2Q를 삭제할까요?" });
+    expect(within(confirm).getByText("이 쿼터 배치도 함께 지워져요")).toBeInTheDocument();
+    expect(within(confirm).getByText("기록된 득점 2개도 함께 지워져요")).toBeInTheDocument();
   });
 
   it("확인 시트(제목·본문·[삭제][취소])를 거쳐 지우고, 앞 쿼터를 고르고 알린다", async () => {

@@ -42,7 +42,7 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
     .maybeSingle();
   if (!game) redirect(`/t/${teamId}`);
 
-  const [{ data: sides }, { data: attendeeRows }, { data: matchRows }] = await Promise.all([
+  const [{ data: sides }, { data: attendeeRows }, { data: matchRows }, { data: goalRows }] = await Promise.all([
     supabase.from("sides").select("id, label").eq("game_id", gameId),
     supabase
       .from("attendees")
@@ -51,7 +51,13 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
       .is("excluded_at", null)
       .not("side_id", "is", null)
       .order("side_order"),
-    supabase.from("matches").select("id, home_side_id, away_side_id, version").eq("game_id", gameId).order("order_index"),
+    supabase
+      .from("matches")
+      .select("id, home_side_id, away_side_id, version, draw_marked")
+      .eq("game_id", gameId)
+      .order("order_index"),
+    // 유효 골만(무효 골은 기록으로 세지 않는다)
+    supabase.from("goals").select("match_id").eq("game_id", gameId).is("voided_at", null),
   ]);
 
   // 추첨 전이면 팀 추첨부터
@@ -75,6 +81,11 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
 
   // 낙관적 잠금 version(§9.10). 저장할 때 함께 보낸다
   const matchVersions: Record<string, number> = Object.fromEntries((matchRows ?? []).map((m) => [m.id, m.version]));
+
+  // 득점 기록: 쿼터별 유효 골 수, 그리고 유효 골이나 무승부 표시가 있는 쿼터
+  const goalCounts: Record<string, number> = {};
+  for (const g of goalRows ?? []) goalCounts[g.match_id] = (goalCounts[g.match_id] ?? 0) + 1;
+  const recorded = (matchRows ?? []).filter((m) => m.draw_marked || (goalCounts[m.id] ?? 0) > 0).map((m) => m.id);
 
   const slots: Record<string, Slot[]> = Object.fromEntries(matches.map((m) => [m.id, [] as Slot[]]));
   if (matches.length > 0) {
@@ -115,6 +126,8 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
       settingsHref={`/t/${teamId}/g/${gameId}/settings`}
       shareHref={`/t/${teamId}/g/${gameId}/share`}
       scoreHref={`/t/${teamId}/g/${gameId}/score`}
+      recorded={recorded}
+      goalCounts={goalCounts}
     />
   );
 }

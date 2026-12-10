@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { excludeAttendees, seedAttendees, seedPlayers } from "./helpers/db";
+import { addGoalAs, createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
+import { excludeAttendees, readGoals, seedAttendees, seedPlayers } from "./helpers/db";
 
 const FOUR = ["김민수", "이준호", "박서진", "최유리"];
 
@@ -90,4 +90,24 @@ test("추첨 뒤 제외로 참석자가 최소 인원보다 적어져도 추첨 
   await page.getByRole("link", { name: "🎲 팀 다시 추첨" }).click();
   await page.waitForURL(`**/t/${teamId}/g/${gameId}/draw?from=settings`);
   await expect(page.getByRole("group", { name: "A팀" })).toBeVisible();
+});
+
+test("골이 있는 경기 다시 추첨 → \"기록된 득점 2개가 지워져요\" → 진행 후 readGoals 비어 있음", async ({ page }) => {
+  const { teamId, gameId } = await setup("다시 추첨 골 FC");
+  await drawGameAs("owner", gameId);
+  await addGoalAs("owner", gameId, { order: 0, side: "A", scorer: null });
+  await addGoalAs("owner", gameId, { order: 0, side: "B", scorer: null });
+  expect(await readGoals(gameId)).toHaveLength(2);
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/draw`);
+  await page.getByRole("button", { name: "↻ 다시 추첨" }).click();
+  const sheet = page.getByRole("dialog", { name: "다시 추첨할까요?" });
+  await expect(sheet.getByText("기록된 득점 2개가 지워져요")).toBeVisible();
+  await sheet.getByRole("button", { name: "다시 추첨" }).click();
+  await expect(sheet).toHaveCount(0);
+  // 확인한 새 추첨은 [라인업 짜기]에서 저장된다(같은 팀이 나와도 저장한다)
+  await page.getByRole("button", { name: "라인업 짜기" }).click();
+  await page.waitForURL(`**/t/${teamId}/g/${gameId}/lineup?from=draw`);
+  await expect.poll(() => readGoals(gameId)).toEqual([]);
 });

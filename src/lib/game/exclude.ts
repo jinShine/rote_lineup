@@ -9,6 +9,8 @@ export type ExcludeRow = {
   pos: string | null;
   // 같은 팀 그 쿼터 벤치 선수(참석자 순서). 비어 있으면 "비워두기"만
   candidates: { id: string; name: string }[];
+  // 이 쿼터에 득점 기록(유효 골·무승부 표시)이 있다. 있으면 기본 선택이 "비워두기"다
+  recorded: boolean;
 };
 
 // attendeeId가 null이면 비워둔다
@@ -20,6 +22,7 @@ export function excludeRows(
   matches: { id: string }[],
   slots: Record<string, Slot[]>,
   label: (index: number) => string,
+  recorded: Set<string>,
 ): ExcludeRow[] {
   const team = attendees.find((a) => a.id === attendeeId)?.label;
   if (!team) return [];
@@ -31,7 +34,7 @@ export function excludeRows(
     const candidates = attendees
       .filter((a) => a.label === team && a.id !== attendeeId && benched.has(a.id))
       .map((a) => ({ id: a.id, name: a.name }));
-    return [{ matchId: m.id, label: label(i), pos: own.pos, candidates }];
+    return [{ matchId: m.id, label: label(i), pos: own.pos, candidates, recorded: recorded.has(m.id) }];
   });
 }
 

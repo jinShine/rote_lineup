@@ -51,6 +51,8 @@ const props = (): P => ({
   settingsHref: "/settings",
   shareHref: "/share",
   scoreHref: "/score",
+  recorded: [],
+  goalCounts: {},
 });
 
 let online = true;

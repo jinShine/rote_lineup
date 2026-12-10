@@ -32,6 +32,8 @@ type Props = {
   serverRev: number;
   // 다시 추첨·이름 교환을 막는 이유(확정된 추첨 뒤 제외로 참석자가 최소 인원보다 적어졌을 때). 없으면 null
   redrawBlock?: string | null;
+  // 이 경기의 유효 골 수(다시 추첨하면 지워진다는 경고에 쓴다)
+  goalCount?: number;
 };
 
 const LABELS: TeamLabel[] = ["A", "B", "C"];
@@ -69,6 +71,7 @@ export function DrawBoard({
   committed,
   serverRev,
   redrawBlock = null,
+  goalCount = 0,
 }: Props) {
   const router = useRouter();
   const toast = useToast();
@@ -233,6 +236,7 @@ export function DrawBoard({
       <RedrawConfirmSheet
         open={pending !== null}
         quarterCount={quarterCount}
+        goalCount={goalCount}
         onCancel={() => setPending(null)}
         onConfirm={confirm}
       />

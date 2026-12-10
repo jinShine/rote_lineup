@@ -46,7 +46,7 @@ async function Draw({ params, searchParams }: { params: Params; searchParams: Se
     .maybeSingle();
   if (!game) redirect(`/t/${teamId}`);
 
-  const [{ data: attendeeRows }, { data: sides }, { count: quarterCount }] = await Promise.all([
+  const [{ data: attendeeRows }, { data: sides }, { count: quarterCount }, { count: goalCount }] = await Promise.all([
     supabase
       .from("attendees")
       .select("id, name_snapshot, side_id, side_order, bundle_no")
@@ -55,6 +55,8 @@ async function Draw({ params, searchParams }: { params: Params; searchParams: Se
       .order("created_at"),
     supabase.from("sides").select("id, label").eq("game_id", gameId),
     supabase.from("matches").select("id", { count: "exact", head: true }).eq("game_id", gameId),
+    // 다시 추첨하면 지워지는 유효 골 수(확인 시트 경고)
+    supabase.from("goals").select("id", { count: "exact", head: true }).eq("game_id", gameId).is("voided_at", null),
   ]);
 
   const teamCount = game.team_count as TeamCount;
@@ -139,6 +141,7 @@ async function Draw({ params, searchParams }: { params: Params; searchParams: Se
         teamCount={teamCount}
         format={game.format}
         quarterCount={quarterCount ?? 0}
+        goalCount={goalCount ?? 0}
         attendees={attendees}
         initial={initial}
         committed={committed}

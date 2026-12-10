@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAs } from "./helpers/login";
-import { createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
-import { excludeAttendees, readPlacements, seedAttendees, seedPlayers } from "./helpers/db";
+import { addGoalAs, createGameAs, createTeamAs, drawGameAs } from "./helpers/game";
+import { excludeAttendees, readGoals, readPlacements, seedAttendees, seedPlayers } from "./helpers/db";
 
 // 14명 → 5대5 두 팀(팀마다 7명), 쿼터 3개. 쿼터마다 팀별로 두 명이 벤치(돌아가며)
 const NAMES = [
@@ -90,4 +90,49 @@ test("이전 배치 복사는 제외된 참석자의 남은 행을 보내지 않
   await page.getByRole("button", { name: /^2Q/ }).click();
   await page.getByRole("button", { name: "⧉ 이전 배치 복사" }).click();
   await expect(page.getByText("이전 배치를 복사했어요")).toBeVisible();
+});
+
+test("기록 있는 쿼터는 비워두기 기본, 토스트 꼬리말", async ({ page }) => {
+  const teamId = await createTeamAs("owner", "제외 기록 FC");
+  await seedPlayers(teamId, NAMES);
+  const gameId = await createGameAs("owner", teamId, { teamCount: 2, format: 5, periods: 3 });
+  await seedAttendees(gameId, teamId, NAMES);
+  await drawGameAs("owner", gameId);
+
+  // A팀 1Q 필드 선수가 1Q에 넣은 골
+  const before = await readPlacements(gameId);
+  const target = before.find((p) => p.order === 0 && p.label === "A" && p.role === "field")!;
+  await addGoalAs("owner", gameId, { order: 0, side: "A", scorer: target.name });
+  const others = before
+    .filter((p) => p.name === target.name && p.role === "field" && p.order !== 0)
+    .map((p) => ({ order: p.order, pos: p.pos, bench: before.some((b) => b.order === p.order && b.label === "A" && b.role === "bench") }));
+
+  await loginAs(page, "owner");
+  await page.goto(`/t/${teamId}/g/${gameId}/lineup`);
+  await expect(page.getByRole("heading", { name: "라인업" })).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(`^${target.name}, A팀`) }).click();
+  await page.getByRole("button", { name: /이번 경기에서 제외/ }).click();
+  const sheet = page.getByRole("dialog", { name: `${target.name}님을 이번 경기에서 제외할까요?` });
+
+  // 1Q: 제목 뒤 "· 기록 있음", 기본은 비워두기(벤치 선수가 있어도)
+  await expect(sheet.getByText(`1Q · ${target.pos} · 기록 있음`)).toBeVisible();
+  const q1 = sheet.getByRole("radiogroup", { name: `1Q · ${target.pos}` }).getByRole("radio");
+  await expect(q1.last()).toHaveText(/비워두기/);
+  await expect(q1.last()).toHaveAttribute("aria-checked", "true");
+  // 기록 없는 쿼터는 그대로 첫 번째 벤치 선수가 기본
+  for (const o of others) {
+    const radios = sheet.getByRole("radiogroup", { name: `${o.order + 1}Q · ${o.pos}` }).getByRole("radio");
+    await expect(radios.first()).toHaveAttribute("aria-checked", "true");
+    if (o.bench) await expect(radios.first()).not.toHaveText(/비워두기/);
+  }
+  await expect(sheet.getByText(/기록 있음/)).toHaveCount(1);
+
+  await sheet.getByRole("button", { name: "제외하기" }).click();
+  await expect(page.getByText(`${target.name}님을 제외했어요 · 득점 기록은 그대로예요`)).toBeVisible();
+  // 골은 지우지 않는다(득점자 이름도 그대로)
+  expect(await readGoals(gameId)).toEqual([{ order: 0, side: "A", scorer: target.name, voided: false, dup: false }]);
+  // 1Q 빈자리는 비워뒀다: 1Q A팀 필드가 한 명 줄었다
+  await expect
+    .poll(async () => (await readPlacements(gameId)).filter((p) => p.order === 0 && p.label === "A" && p.role === "field").length)
+    .toBe(before.filter((p) => p.order === 0 && p.label === "A" && p.role === "field").length - 1);
 });

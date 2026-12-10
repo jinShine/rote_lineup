@@ -16,9 +16,20 @@ function setup(
   teams: TeamLabel[] = ["A", "B", "C"],
   onSubmit = vi.fn().mockResolvedValue(null),
   busy = false,
+  recorded: string[] = [],
 ) {
   const onClose = vi.fn();
-  render(<MatchOrderSheet matches={matches} periodMode="quarter" teams={teams} busy={busy} onClose={onClose} onSubmit={onSubmit} />);
+  render(
+    <MatchOrderSheet
+      matches={matches}
+      periodMode="quarter"
+      teams={teams}
+      busy={busy}
+      recorded={recorded}
+      onClose={onClose}
+      onSubmit={onSubmit}
+    />,
+  );
   return { user: userEvent.setup(), onSubmit, onClose };
 }
 
@@ -136,5 +147,43 @@ describe("MatchOrderSheet", () => {
     const { user, onClose } = setup();
     await user.click(screen.getByRole("button", { name: "취소" }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  describe("기록이 있는 쿼터", () => {
+    const withRecord = () => setup(three, ["A", "B", "C"], vi.fn().mockResolvedValue(null), false, ["m0"]);
+
+    it("moving a recorded quarter asks 기록이 있는 경기예요 before saving", async () => {
+      const { user, onSubmit } = withRecord();
+      await user.click(screen.getByRole("button", { name: "1Q 아래로" }));
+      await user.click(screen.getByRole("button", { name: "저장" }));
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "기록이 있는 경기예요" })).toBeInTheDocument();
+      expect(screen.getByText("득점 기록도 대진과 함께 옮겨져요. 옮길까요?")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "옮기기" }));
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect(onSubmit).toHaveBeenCalledWith(["m1", "m0", "m2"]);
+    });
+
+    it("moving only unrecorded quarters saves directly", async () => {
+      const { user, onSubmit } = withRecord();
+      // 2Q·3Q만 서로 바꾼다(기록 있는 1Q는 제자리)
+      await user.click(screen.getByRole("button", { name: "3Q 위로" }));
+      await user.click(screen.getByRole("button", { name: "저장" }));
+      expect(screen.queryByRole("dialog", { name: "기록이 있는 경기예요" })).toBeNull();
+      expect(onSubmit).toHaveBeenCalledWith(["m0", "m2", "m1"]);
+    });
+
+    it("취소 returns to order list", async () => {
+      const { user, onSubmit, onClose } = withRecord();
+      await user.click(screen.getByRole("button", { name: "1Q 아래로" }));
+      await user.click(screen.getByRole("button", { name: "저장" }));
+      await user.click(screen.getByRole("button", { name: "취소" }));
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      // 순서 편집 화면으로 돌아오고, 바꾼 순서는 그대로다
+      expect(screen.getByRole("dialog", { name: "대진 순서 바꾸기" })).toBeInTheDocument();
+      expect(cardTexts()[1]).toContain("2Q · A vs B");
+      expect(screen.getByRole("button", { name: "저장" })).toBeEnabled();
+    });
   });
 });

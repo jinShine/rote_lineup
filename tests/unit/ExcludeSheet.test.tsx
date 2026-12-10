@@ -9,8 +9,8 @@ const field = (attendeeId: string, pos: string, x = 50, d = 0.5): Slot => ({ att
 const bench = (attendeeId: string): Slot => ({ attendeeId, role: "bench", pos: null, x: 0, d: 0 });
 
 const rows = [
-  { matchId: "m0", label: "1Q", pos: "GK", candidates: [{ id: "b1", name: "벤치1" }, { id: "b2", name: "벤치2" }] },
-  { matchId: "m2", label: "3Q", pos: "FW", candidates: [] },
+  { matchId: "m0", label: "1Q", pos: "GK", candidates: [{ id: "b1", name: "벤치1" }, { id: "b2", name: "벤치2" }], recorded: false },
+  { matchId: "m2", label: "3Q", pos: "FW", candidates: [], recorded: false },
 ];
 
 function setup(onSubmit = vi.fn(), busy = false) {
@@ -70,6 +70,31 @@ describe("ExcludeSheet", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
+  it("recorded rows default to 비워두기 with 기록 있음", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <ExcludeSheet
+        name="김민수"
+        rows={[{ ...rows[0], recorded: true }, rows[1]]}
+        busy={false}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+    // 기록 있는 1Q: 제목 뒤 "· 기록 있음" 글자, 기본은 비워두기(벤치 선수는 고를 수 있다)
+    expect(screen.getByText("1Q · GK").textContent).toBe("1Q · GK · 기록 있음");
+    const q1 = screen.getByRole("radiogroup", { name: "1Q · GK" });
+    expect(within(q1).getByRole("radio", { name: /비워두기/ })).toHaveAttribute("aria-checked", "true");
+    expect(within(q1).getByRole("radio", { name: /벤치1/ })).toHaveAttribute("aria-checked", "false");
+    // 기록 없는 3Q에는 표시가 없다
+    expect(screen.getAllByText(/기록 있음/)).toHaveLength(1);
+    await userEvent.setup().click(screen.getByRole("button", { name: "제외하기" }));
+    expect(onSubmit).toHaveBeenCalledWith([
+      { matchId: "m0", attendeeId: null },
+      { matchId: "m2", attendeeId: null },
+    ]);
+  });
+
   it("뛰기로 한 쿼터가 없으면 본문 없이 확인만", () => {
     render(<ExcludeSheet name="정" rows={[]} busy={false} onClose={() => {}} onSubmit={() => {}} />);
     expect(screen.queryByText("뛰기로 한 쿼터의 빈자리를 채울 사람을 골라주세요")).toBeNull();
@@ -96,10 +121,10 @@ describe("excludeRows / applyExclusion", () => {
   };
 
   it("제외자가 필드였던 쿼터만, 같은 팀 그 쿼터 벤치 선수를 참석자 순서로", () => {
-    const r = excludeRows("x", attendees, matches, slots, (i) => `${i + 1}Q`);
+    const r = excludeRows("x", attendees, matches, slots, (i) => `${i + 1}Q`, new Set(["m2"]));
     expect(r).toEqual([
-      { matchId: "m0", label: "1Q", pos: "GK", candidates: [{ id: "a3", name: "에이삼" }] },
-      { matchId: "m2", label: "3Q", pos: "FW", candidates: [] },
+      { matchId: "m0", label: "1Q", pos: "GK", candidates: [{ id: "a3", name: "에이삼" }], recorded: false },
+      { matchId: "m2", label: "3Q", pos: "FW", candidates: [], recorded: true },
     ]);
   });
 

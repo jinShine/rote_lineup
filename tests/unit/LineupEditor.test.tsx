@@ -48,6 +48,8 @@ const base: P = {
   settingsHref: "/settings",
   shareHref: "/share",
   scoreHref: "/score",
+  recorded: [],
+  goalCounts: {},
 };
 
 const benchCount = () => screen.queryByRole("group", { name: "벤치" })?.querySelectorAll("button").length ?? 0;

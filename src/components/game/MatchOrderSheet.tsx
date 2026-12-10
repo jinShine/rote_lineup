@@ -22,6 +22,7 @@ export function MatchOrderSheet({
   periodMode,
   teams,
   busy = false,
+  recorded = [],
   onClose,
   onSubmit,
 }: {
@@ -31,6 +32,8 @@ export function MatchOrderSheet({
   teams: TeamLabel[];
   // 다른 라인업 작업이 저장 중이면 [저장]을 막는다(눌러도 아무 일 없는 버튼을 두지 않는다)
   busy?: boolean;
+  // 득점 기록(유효 골·무승부 표시)이 있는 쿼터 id. 이 쿼터의 위치가 바뀌면 저장 전에 한 번 더 묻는다
+  recorded?: string[];
   onClose: () => void;
   // 실패하면 시트에 보여줄 문구, 성공하면 null(시트는 부모가 닫는다)
   onSubmit: (ids: string[]) => Promise<string | null>;
@@ -38,6 +41,8 @@ export function MatchOrderSheet({
   const [order, setOrder] = useState(() => matches.map((m) => m.id));
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  // 기록 있는 쿼터를 옮길 때의 확인 단계. [취소]하면 바꾼 순서 그대로 목록으로 돌아간다
+  const [confirming, setConfirming] = useState(false);
   const [drag, setDrag] = useState<{ id: string; dy: number; from: number; to: number; step: number } | null>(null);
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
   const start = useRef<DragStart | null>(null);
@@ -106,14 +111,44 @@ export function MatchOrderSheet({
     return 0;
   };
 
-  const submit = async () => {
-    if (!changed || saving || busy) return;
+  const movesRecorded = recorded.some((id) => originalIndex.has(id) && order.indexOf(id) !== originalIndex.get(id));
+
+  const save = async () => {
     setSaving(true);
     setServerError(null);
     const message = await onSubmit(order);
     setSaving(false);
-    if (message) setServerError(message);
+    if (message) {
+      // 실패 문구는 순서 목록에서 보여준다
+      setConfirming(false);
+      setServerError(message);
+    }
   };
+
+  const submit = () => {
+    if (!changed || saving || busy) return;
+    if (movesRecorded) {
+      setConfirming(true);
+      return;
+    }
+    void save();
+  };
+
+  if (confirming) {
+    return (
+      <Sheet open onClose={() => setConfirming(false)} title="기록이 있는 경기예요">
+        <p className="mb-4 break-keep text-[14px] text-sub">득점 기록도 대진과 함께 옮겨져요. 옮길까요?</p>
+        <div className="flex gap-2">
+          <Button variant="secondary" className="w-2/5! shrink-0" disabled={saving} onClick={() => setConfirming(false)}>
+            취소
+          </Button>
+          <Button variant="primary" disabled={saving || busy} onClick={() => void save()}>
+            옮기기
+          </Button>
+        </div>
+      </Sheet>
+    );
+  }
 
   return (
     <Sheet open onClose={onClose} title="대진 순서 바꾸기">
