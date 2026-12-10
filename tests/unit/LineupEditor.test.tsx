@@ -47,6 +47,7 @@ const base: P = {
   backHref: "/back",
   settingsHref: "/settings",
   shareHref: "/share",
+  scoreHref: "/score",
 };
 
 const benchCount = () => screen.queryByRole("group", { name: "벤치" })?.querySelectorAll("button").length ?? 0;

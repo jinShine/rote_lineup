@@ -49,6 +49,7 @@ const base: P = {
   backHref: "/back",
   settingsHref: "/settings",
   shareHref: "/share",
+  scoreHref: "/score",
 };
 
 function setup(props: Partial<P> = {}) {

@@ -4,6 +4,7 @@ import { DEFAULT_FORMAT, PRESETS, type PeriodMode, type Sport, type TeamCount } 
 import { buildDrawPayload, drawTeams, type DrawMatch } from "../../src/lib/game/draw";
 import type { TeamLabel } from "../../src/lib/teamColors";
 import { pairingAt, recommendPeriods, TIME_DEFAULTS } from "../../src/lib/game/periods";
+import { backdateGoal } from "./db";
 
 // Playwright 프로세스에는 .env.local이 로드되지 않으므로 직접 읽는다
 loadEnvConfig(process.cwd());
@@ -139,4 +140,40 @@ export async function publishAs(who: Who, gameId: string) {
   const supabase = await clientAs(who);
   const { error } = await supabase.rpc("publish_game", { p_game: gameId });
   if (error) throw error;
+}
+
+// 테스트 전용: 그 사용자가 add_goal RPC로 골을 기록한다. order: 쿼터 순서, scorer: 참석자 이름(모름이면 null).
+// agoSeconds를 주면 기록 시각만 그만큼 앞으로 당긴다. 골 id를 돌려준다
+export async function addGoalAs(
+  who: Who,
+  gameId: string,
+  g: { order: number; side: TeamLabel; scorer: string | null; agoSeconds?: number },
+): Promise<string> {
+  const supabase = await clientAs(who);
+  const [{ data: match, error: me }, { data: side, error: se }] = await Promise.all([
+    supabase.from("matches").select("id").eq("game_id", gameId).eq("order_index", g.order).single(),
+    supabase.from("sides").select("id").eq("game_id", gameId).eq("label", g.side).single(),
+  ]);
+  if (me || se) throw me ?? se;
+  let scorerId: string | null = null;
+  if (g.scorer !== null) {
+    const { data: a, error: ae } = await supabase
+      .from("attendees")
+      .select("id")
+      .eq("game_id", gameId)
+      .eq("name_snapshot", g.scorer)
+      .single();
+    if (ae) throw ae;
+    scorerId = a.id;
+  }
+  const { data, error } = await supabase.rpc("add_goal", {
+    p_match: match.id,
+    p_side: side.id,
+    p_scorer: scorerId,
+    p_client_op_id: crypto.randomUUID(),
+  });
+  if (error) throw error;
+  const goalId = data as string;
+  if (g.agoSeconds) await backdateGoal(goalId, g.agoSeconds);
+  return goalId;
 }

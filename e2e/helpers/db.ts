@@ -280,3 +280,37 @@ export async function readSaveLog(gameId: string): Promise<{ versions: number[];
   if (me || ce) throw me ?? ce;
   return { versions: (matches ?? []).map((m) => m.version as number), clientOps: count ?? 0 };
 }
+
+// 테스트 전용: 골의 기록 시각을 n초 앞으로 당긴다("n분 전"·30초 중복 규칙 확인용)
+export async function backdateGoal(goalId: string, seconds: number) {
+  const { error } = await admin()
+    .from("goals")
+    .update({ created_at: new Date(Date.now() - seconds * 1000).toISOString() })
+    .eq("id", goalId);
+  if (error) throw error;
+}
+
+// 테스트 전용: 경기의 골(만든 순서). order: 쿼터 순서, side: 팀 라벨, scorer: 득점자 이름(모름이면 null)
+export async function readGoals(gameId: string): Promise<{ order: number; side: string; scorer: string | null; voided: boolean; dup: boolean }[]> {
+  const db = admin();
+  const [{ data: matches, error: me }, { data: sides, error: se }, { data: goals, error: ge }] = await Promise.all([
+    db.from("matches").select("id, order_index").eq("game_id", gameId),
+    db.from("sides").select("id, label").eq("game_id", gameId),
+    db
+      .from("goals")
+      .select("match_id, side_id, scorer_name_snapshot, voided_at, maybe_duplicate")
+      .eq("game_id", gameId)
+      .order("created_at")
+      .order("id"),
+  ]);
+  if (me || se || ge) throw me ?? se ?? ge;
+  const orderOf = new Map((matches ?? []).map((m) => [m.id, m.order_index as number]));
+  const labelOf = new Map((sides ?? []).map((s) => [s.id, s.label as string]));
+  return (goals ?? []).map((g) => ({
+    order: orderOf.get(g.match_id)!,
+    side: labelOf.get(g.side_id)!,
+    scorer: g.scorer_name_snapshot,
+    voided: g.voided_at !== null,
+    dup: g.maybe_duplicate,
+  }));
+}

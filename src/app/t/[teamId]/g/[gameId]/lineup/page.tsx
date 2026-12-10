@@ -114,6 +114,7 @@ async function Lineup({ params, searchParams }: { params: Params; searchParams: 
       backHref={fromDraw ? drawHref : `/t/${teamId}`}
       settingsHref={`/t/${teamId}/g/${gameId}/settings`}
       shareHref={`/t/${teamId}/g/${gameId}/share`}
+      scoreHref={`/t/${teamId}/g/${gameId}/score`}
     />
   );
 }

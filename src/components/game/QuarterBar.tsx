@@ -21,10 +21,12 @@ type Props = {
   adding?: boolean;
   // 방금 게시로 바뀐 쿼터(보기 화면). 칩에 "새로" 글자 배지를 붙인다(색만으로 알리지 않는다)
   fresh?: number[];
+  // 쿼터별 점수 글자("2:1"). null이면 기록 없음(득점 화면)
+  scores?: (string | null)[];
 };
 
 // 쿼터 칩 줄(프로토타입 v3 qbar). 가로로 스크롤되고, 선택된 칩은 색 반전 + 아래 막대로 구분한다
-export function QuarterBar({ matches, current, periodMode, onSelect, onAdd, adding, fresh }: Props) {
+export function QuarterBar({ matches, current, periodMode, onSelect, onAdd, adding, fresh, scores }: Props) {
   const navRef = useRef<HTMLElement>(null);
   const curRef = useRef<HTMLButtonElement>(null);
   // 오른쪽에 가려진 칩이 있으면 끝을 흐리게 해서 더 있다는 것을 알린다
@@ -106,6 +108,10 @@ export function QuarterBar({ matches, current, periodMode, onSelect, onAdd, addi
                   <TeamBadge label={m.home} />
                   <TeamBadge label={m.away} />
                 </span>
+                {scores?.[i] && (
+                  // 이름 계산에서 "B팀2:1"처럼 붙지 않게 앞에 공백을 둔다
+                  <span className="mt-[3px] block text-[10px] tabular-nums">{` ${scores[i]}`}</span>
+                )}
                 {/* 색이 아닌 표시: 선택된 칩 아래 막대 */}
                 {on && <span aria-hidden="true" className="absolute inset-x-3 -bottom-[5px] h-[3px] rounded-full bg-lime" />}
               </button>

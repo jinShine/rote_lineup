@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { ToastProvider } from "@/components/ui/Toast";
+import { resetQueueStoreForTests } from "@/lib/offline/queue";
+
+const addGoal = vi.fn();
+const voidGoal = vi.fn();
+const markDraw = vi.fn();
+const refresh = vi.fn();
+vi.mock("@/features/games/score-actions", () => ({
+  addGoal: (...a: unknown[]) => addGoal(...a),
+  voidGoal: (...a: unknown[]) => voidGoal(...a),
+  markDraw: (...a: unknown[]) => markDraw(...a),
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh }) }));
+// 구독은 이 테스트의 관심 밖이다(신호 처리는 realtime 테스트가 본다)
+vi.mock("@/lib/supabase/browser", () => ({ createBrowserSupabase: () => ({}) }));
+vi.mock("@/lib/realtime", () => ({ subscribeGame: () => () => {} }));
+
+import { ScoreBoard, type GoalView } from "@/components/game/ScoreBoard";
+
+type P = React.ComponentProps<typeof ScoreBoard>;
+let seq = 0;
+const props = (over: Partial<P> = {}): P => ({
+  // 테스트마다 다른 경기(같은 탭의 메모리 저장소를 나눠 쓰지 않게)
+  gameId: `g-score-${++seq}`,
+  teamId: "t1",
+  periodMode: "quarter",
+  matches: [{ id: "m0", home: "A", away: "B", homeSideId: "sa", awaySideId: "sb", drawMarked: false }],
+  players: [
+    { id: "a1", name: "김민수", label: "A", excluded: false },
+    { id: "a2", name: "이준호", label: "A", excluded: false },
+    { id: "a3", name: "정하늘", label: "A", excluded: false },
+    { id: "a4", name: "강도윤", label: "A", excluded: true },
+    { id: "b1", name: "박서진", label: "B", excluded: false },
+  ],
+  // 벤치(정하늘)를 목록 앞쪽에 두어 정렬을 확인한다
+  roles: { m0: { a3: "bench", a1: "field", a2: "field", a4: "field", b1: "field" } },
+  goals: [],
+  serverRev: 5,
+  shareToken: "tok",
+  resultHref: "/result",
+  ...over,
+});
+
+const goal = (over: Partial<GoalView> = {}): GoalView => ({
+  id: `goal-${++seq}`,
+  matchId: "m0",
+  side: "A",
+  scorerName: "김민수",
+  recordedByName: "박서진",
+  createdAt: new Date().toISOString(),
+  voided: false,
+  maybeDuplicate: false,
+  ...over,
+});
+
+let online = true;
+beforeEach(() => {
+  online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  resetQueueStoreForTests();
+  addGoal.mockReset();
+  voidGoal.mockReset();
+  markDraw.mockReset();
+  refresh.mockReset();
+});
+afterEach(() => vi.restoreAllMocks());
+
+function setup(p: P = props()) {
+  render(
+    <ToastProvider>
+      <ScoreBoard {...p} />
+    </ToastProvider>,
+  );
+  return userEvent.setup();
+}
+
+const goalButton = (team: string) => screen.getByRole("button", { name: new RegExp(`${team}팀 골`) });
+
+describe("ScoreBoard", () => {
+  it("scorer sheet lists field players before bench and offers 모름", async () => {
+    const user = setup();
+    await user.click(goalButton("A"));
+    const sheet = screen.getByRole("dialog", { name: "A팀 골 · 누가 넣었나요?" });
+    const names = within(sheet)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    // 필드(김민수·이준호) → 벤치(정하늘) → 모름. 제외된 강도윤과 B팀은 없다
+    expect(names).toEqual(["김민수", "이준호", "정하늘벤치", "모름"]);
+  });
+
+  it("records a goal online with toast and refresh", async () => {
+    addGoal.mockResolvedValue({ ok: true, data: { goalId: "g-new" } });
+    const user = setup();
+    await user.click(goalButton("A"));
+    await user.click(screen.getByRole("button", { name: "김민수" }));
+    expect(await screen.findByText("A팀 골 · 김민수")).toBeInTheDocument();
+    expect(addGoal).toHaveBeenCalledTimes(1);
+    expect(addGoal.mock.calls[0][0]).toMatchObject({ matchId: "m0", sideId: "sa", scorerId: "a1" });
+    expect(refresh).toHaveBeenCalled();
+    expect(screen.getByTestId("score")).toHaveTextContent("1 : 0");
+  });
+
+  it("shows 전송 대기 and offline toast when offline", async () => {
+    online = false;
+    const user = setup();
+    await user.click(goalButton("B"));
+    await user.click(screen.getByRole("button", { name: "모름" }));
+    expect(await screen.findByText("연결이 끊겨 기기에 보관했어요. 연결되면 다시 보내요")).toBeInTheDocument();
+    expect(screen.getByText("전송 대기")).toBeInTheDocument();
+    expect(screen.getByText("득점자 모름")).toBeInTheDocument();
+    expect(addGoal).not.toHaveBeenCalled();
+    // 대기 골은 무효로 할 수 없다
+    expect(screen.queryByRole("button", { name: "무효" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("score")).toHaveTextContent("0 : 1");
+
+    // 다시 연결되면 보내고 몇 건을 저장했는지 알린다
+    addGoal.mockResolvedValue({ ok: true, data: { goalId: "g-new" } });
+    online = true;
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(await screen.findByText("보관해 둔 1건을 저장했어요")).toBeInTheDocument();
+    expect(addGoal).toHaveBeenCalledTimes(1);
+  });
+
+  it("void row shows strike and 복구", async () => {
+    voidGoal.mockResolvedValue({ ok: true, data: undefined });
+    const user = setup(props({ goals: [goal({ voided: true })] }));
+    expect(screen.getByText("무효")).toBeInTheDocument();
+    expect(screen.getByText("김민수")).toHaveClass("line-through");
+    expect(screen.getByTestId("score")).toHaveTextContent("0 : 0");
+    await user.click(screen.getByRole("button", { name: "복구" }));
+    expect(voidGoal).toHaveBeenCalledWith(expect.any(String), false);
+    expect(screen.getByTestId("score")).toHaveTextContent("1 : 0");
+  });
+
+  it("duplicate tag only on live rows", () => {
+    setup(props({ goals: [goal({ maybeDuplicate: true }), goal({ maybeDuplicate: true, voided: true, scorerName: "이준호" })] }));
+    expect(screen.getAllByText("중복일 수 있어요")).toHaveLength(1);
+  });
+
+  it("draw button hidden once a goal exists", () => {
+    setup();
+    expect(screen.getByRole("button", { name: "0:0 무승부로 기록" })).toBeInTheDocument();
+    expect(screen.getByText("아직 기록이 없어요")).toBeInTheDocument();
+  });
+
+  it("draw button absent with a live goal", () => {
+    setup(props({ goals: [goal()] }));
+    expect(screen.queryByRole("button", { name: "0:0 무승부로 기록" })).not.toBeInTheDocument();
+    expect(screen.getByText(/박서진님 기록 · 방금/)).toBeInTheDocument();
+  });
+
+  it("draw marked shows 0:0 무승부로 기록됨 with 취소", async () => {
+    markDraw.mockResolvedValue({ ok: true, data: undefined });
+    const user = setup(props({ matches: [{ id: "m0", home: "A", away: "B", homeSideId: "sa", awaySideId: "sb", drawMarked: true }] }));
+    expect(screen.getByText("0:0 무승부로 기록됨")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /1Q.*0:0/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "취소" }));
+    expect(markDraw).toHaveBeenCalledWith("m0", false);
+    expect(screen.getByRole("button", { name: "0:0 무승부로 기록" })).toBeInTheDocument();
+  });
+
+  it("void is not sent while offline", async () => {
+    online = false;
+    const user = setup(props({ goals: [goal()] }));
+    await user.click(screen.getByRole("button", { name: "무효" }));
+    expect(voidGoal).not.toHaveBeenCalled();
+    expect(await screen.findByText("연결이 끊겼어요. 다시 연결되면 해주세요")).toBeInTheDocument();
+  });
+});

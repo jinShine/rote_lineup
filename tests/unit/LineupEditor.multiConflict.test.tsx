@@ -51,6 +51,7 @@ const props = (over: Partial<P> = {}): P => ({
   backHref: "/back",
   settingsHref: "/settings",
   shareHref: "/share",
+  scoreHref: "/score",
   ...over,
 });
 

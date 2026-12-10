@@ -2,6 +2,7 @@
 
 import { reasonCopy } from "@/lib/reason-copy";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Header } from "@/components/ui/Header";
@@ -50,6 +51,8 @@ type Props = {
   settingsHref: string;
   // 게시 뒤 가는 공유 화면
   shareHref: string;
+  // 쿼터 작업 줄 아래 [득점 기록 →]
+  scoreHref: string;
 };
 
 // 저장할 행 묶음. 값이 절대값이라 다시 보내도 결과가 같다(재시도에 쓴다)
@@ -124,7 +127,7 @@ const useOnline = () =>
   );
 
 export function LineupEditor(props: Props) {
-  const { gameId, sport, periodMode, format, minutes, backHref, settingsHref, shareHref } = props;
+  const { gameId, sport, periodMode, format, minutes, backHref, settingsHref, shareHref, scoreHref } = props;
   const toast = useToast();
   const router = useRouter();
 
@@ -783,6 +786,12 @@ export function LineupEditor(props: Props) {
               </Button>
             </div>
             {matches.length <= 1 && <p className="mt-1.5 text-center text-xs text-sub">{LAST_MATCH}</p>}
+            <Link
+              href={scoreHref}
+              className="mt-2 flex h-11 w-full items-center justify-center rounded-xl border border-line bg-card2 text-[13px] font-extrabold transition-transform active:scale-[0.98]"
+            >
+              득점 기록 →
+            </Link>
           </>
         )}
       </div>

@@ -50,6 +50,7 @@ const props = (): P => ({
   backHref: "/back",
   settingsHref: "/settings",
   shareHref: "/share",
+  scoreHref: "/score",
 });
 
 let online = true;

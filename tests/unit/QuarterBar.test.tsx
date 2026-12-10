@@ -36,6 +36,14 @@ describe("QuarterBar", () => {
     expect(onAdd).toHaveBeenCalledTimes(1);
   });
 
+  it("shows score text on recorded chips", () => {
+    render(<QuarterBar matches={matches} current={0} periodMode="quarter" onSelect={() => {}} scores={["2:1", null, "0:0"]} />);
+    expect(screen.getByRole("button", { name: /1Q.*2:1/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /3Q.*0:0/ })).toBeInTheDocument();
+    // 기록 없는 쿼터에는 점수 글자가 없다
+    expect(screen.getByRole("button", { name: /^2Q/ })).not.toHaveTextContent(/\d:\d/);
+  });
+
   it("칩을 누르면 onSelect(i)", async () => {
     const onSelect = vi.fn();
     render(<QuarterBar matches={matches} current={0} periodMode="quarter" onSelect={onSelect} onAdd={() => {}} />);

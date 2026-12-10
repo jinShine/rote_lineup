@@ -41,6 +41,7 @@ const base: P = {
   backHref: "/back",
   settingsHref: "/settings",
   shareHref: "/share",
+  scoreHref: "/score",
 };
 
 const renderEditor = (p: Partial<P> = {}) =>
